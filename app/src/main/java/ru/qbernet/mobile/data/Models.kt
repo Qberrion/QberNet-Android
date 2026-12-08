@@ -90,6 +90,7 @@ enum class SplitMode {
 enum class PingMethod {
     Icmp,
     Tcp,
+    Proxy,
 }
 
 enum class TunStack(val value: String) {
@@ -250,7 +251,7 @@ data class UiState(
     val pingBusy: Boolean = false,
     val topupBusy: Boolean = false,
     val notice: String? = null,
-    val version: String = "0.4.0",
+    val version: String = "0.4.1",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

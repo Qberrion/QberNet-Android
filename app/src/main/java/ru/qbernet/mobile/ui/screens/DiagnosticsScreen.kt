@@ -57,6 +57,7 @@ import ru.qbernet.mobile.data.ConnectionSession
 import ru.qbernet.mobile.data.DiagnosticsInfo
 import ru.qbernet.mobile.data.DnsEntry
 import ru.qbernet.mobile.data.LogStore
+import ru.qbernet.mobile.data.PingMethod
 import ru.qbernet.mobile.data.PingSummary
 import ru.qbernet.mobile.data.UiState
 import ru.qbernet.mobile.ui.components.Dot
@@ -398,7 +399,9 @@ private fun PingSummaryCard(
                 }
             }
             Text(
-                text = selected?.let { "${it.name} · ${it.host}:${it.port}" } ?: "Сервер не выбран",
+                text = selected?.let {
+                    "${it.name} · ${it.host}:${it.port} · ${pingMethodName(state.settings.pingMethod)}"
+                } ?: "Сервер не выбран",
                 color = QberDim,
                 fontSize = 9.sp,
                 maxLines = 1,
@@ -578,6 +581,12 @@ private fun OkNote(text: String) {
         Spacer(Modifier.width(6.dp))
         Text(text, color = QberGreen, fontSize = 8.5.sp, lineHeight = 12.sp)
     }
+}
+
+private fun pingMethodName(method: PingMethod): String = when (method) {
+    PingMethod.Icmp -> "ICMP"
+    PingMethod.Tcp -> "TCP"
+    PingMethod.Proxy -> "через прокси"
 }
 
 private fun dnsHost(raw: String): String? {

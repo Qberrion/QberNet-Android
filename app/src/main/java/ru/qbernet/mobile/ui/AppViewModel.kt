@@ -49,6 +49,7 @@ import ru.qbernet.mobile.data.SubscriptionSourceInfo
 import ru.qbernet.mobile.data.SubscriptionStore
 import ru.qbernet.mobile.data.UiState
 import ru.qbernet.mobile.vpn.PingUtil
+import ru.qbernet.mobile.vpn.ProxyPinger
 import ru.qbernet.mobile.vpn.VpnController
 import ru.qbernet.mobile.vpn.VpnState
 import ru.qbernet.mobile.vpn.VpnStatus
@@ -61,6 +62,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val cache = SubscriptionCache(application)
     private val subscriptions = SubscriptionStore(application)
     private val diagnosticsClient = DiagnosticsClient(application)
+    private val proxyPinger by lazy { ProxyPinger(application) }
 
     private val _state = MutableStateFlow(UiState(version = BuildConfig.VERSION_NAME))
     val state = _state.asStateFlow()
@@ -355,31 +357,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = _state.value.servers
         if (snapshot.isEmpty()) return
         _state.update { it.copy(serversPinging = true) }
-        val method = settings.pingMethod
-        val semaphore = Semaphore(8)
-        val pings = coroutineScope {
-            snapshot.map { server ->
-                async(Dispatchers.IO) {
-                    semaphore.withPermit {
-                        server.id to pingServer(server, method)
+        val requestedMethod = settings.pingMethod
+        val raw = rawConfig
+        val useProxy = requestedMethod == PingMethod.Proxy && !raw.isNullOrBlank()
+        val effectiveMethod = if (requestedMethod == PingMethod.Proxy && raw.isNullOrBlank()) {
+            PingMethod.Tcp
+        } else {
+            requestedMethod
+        }
+        try {
+            val pings: Map<String, Int?> = if (useProxy) {
+                proxyPinger.pingAll(raw!!, snapshot) { id, value ->
+                    _state.update { current ->
+                        current.copy(
+                            servers = current.servers.map { server ->
+                                if (server.id == id) server.copy(pingMs = value) else server
+                            },
+                        )
                     }
                 }
-            }.awaitAll().toMap()
-        }
-        _state.update { current ->
-            current.copy(
-                serversPinging = false,
-                servers = current.servers.map { server ->
-                    server.copy(pingMs = pings[server.id])
-                },
+            } else {
+                val semaphore = Semaphore(8)
+                coroutineScope {
+                    snapshot.map { server ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                server.id to pingServer(server, effectiveMethod)
+                            }
+                        }
+                    }.awaitAll().toMap()
+                }
+            }
+            _state.update { current ->
+                current.copy(
+                    serversPinging = false,
+                    servers = current.servers.map { server ->
+                        server.copy(pingMs = pings[server.id])
+                    },
+                )
+            }
+            val label = when {
+                useProxy -> "Прокси"
+                effectiveMethod == PingMethod.Icmp -> "ICMP"
+                else -> "TCP"
+            }
+            LogStore.add(
+                "Пинг ($label): ${pings.values.count { it != null }}/${pings.size} серверов ответили",
+                LogLevel.Info,
+                "ping",
+            )
+            if (requestedMethod == PingMethod.Proxy && raw.isNullOrBlank()) {
+                _state.update {
+                    it.copy(notice = "Для пинга через прокси нужна активная подписка")
+                }
+            }
+        } catch (error: Exception) {
+            _state.update { it.copy(serversPinging = false) }
+            LogStore.add(
+                "Пинг ($requestedMethod): ${error.message}",
+                LogLevel.Error,
+                "ping",
             )
         }
-        LogStore.add(
-            "Пинг (${if (method == PingMethod.Icmp) "ICMP" else "TCP"}): " +
-                "${pings.values.count { it != null }}/${pings.size} серверов ответили",
-            LogLevel.Info,
-            "ping",
-        )
     }
 
     fun pingServers() {
@@ -403,16 +442,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(pingBusy = true, pingSummary = PingSummary()) }
         viewModelScope.launch {
             try {
-                val samples = mutableListOf<Int?>()
-                repeat(5) {
-                    val value = withContext(Dispatchers.IO) {
-                        pingServer(server, settings.pingMethod)
-                    }
-                    samples.add(value)
+                val method = settings.pingMethod
+                val raw = rawConfig
+                if (method == PingMethod.Proxy && !raw.isNullOrBlank()) {
+                    val samples = proxyPinger
+                        .pingSamples(raw, server, count = 5)
                     _state.update {
-                        it.copy(pingSummary = PingUtil.summarize(samples.toList()))
+                        it.copy(pingSummary = PingUtil.summarize(samples))
                     }
-                    delay(250)
+                } else {
+                    val effective = if (method == PingMethod.Proxy) {
+                        PingMethod.Tcp
+                    } else {
+                        method
+                    }
+                    val samples = mutableListOf<Int?>()
+                    repeat(5) {
+                        val value = withContext(Dispatchers.IO) {
+                            pingServer(server, effective)
+                        }
+                        samples.add(value)
+                        _state.update {
+                            it.copy(pingSummary = PingUtil.summarize(samples.toList()))
+                        }
+                        delay(250)
+                    }
+                    if (method == PingMethod.Proxy) {
+                        _state.update {
+                            it.copy(notice = "Для пинга через прокси нужна активная подписка")
+                        }
+                    }
                 }
             } finally {
                 _state.update { it.copy(pingBusy = false) }

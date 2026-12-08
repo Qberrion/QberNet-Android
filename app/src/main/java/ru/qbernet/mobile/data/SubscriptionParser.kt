@@ -3,6 +3,11 @@ package ru.qbernet.mobile.data
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class ProxyPingConfig(
+    val json: String,
+    val selectorTag: String,
+)
+
 object SubscriptionParser {
 
     fun parseInfo(payload: JSONObject): SubscriptionInfo {
@@ -246,6 +251,117 @@ object SubscriptionParser {
         }
 
         return config.toString()
+    }
+
+    /**
+     * Builds a single temporary sing-box core for the "ping via proxy" mode.
+     *
+     * It keeps all subscription outbounds, adds a local mixed inbound and a
+     * Clash API. The API is used only to switch the server selector; the actual
+     * latency is measured with a SOCKS5 probe through the mixed inbound.
+     */
+    fun buildProxyPingSelectConfig(
+        raw: String,
+        apiPort: Int,
+        mixedPort: Int,
+        dnsAddress: String = "local",
+    ): ProxyPingConfig? {
+        val config = JSONObject(raw)
+        val servers = parseServers(config)
+        if (servers.isEmpty()) return null
+        val outbounds = config.optJSONArray("outbounds") ?: return null
+
+        var selector: JSONObject? = null
+        for (index in 0 until outbounds.length()) {
+            val item = outbounds.optJSONObject(index) ?: continue
+            if (item.optString("type") != "selector") continue
+            if (selector == null ||
+                (item.optJSONArray("outbounds")?.length() ?: 0) >
+                (selector.optJSONArray("outbounds")?.length() ?: 0)
+            ) {
+                selector = item
+            }
+        }
+        if (selector == null) {
+            selector = JSONObject()
+                .put("tag", "qbernet-ping-select")
+                .put("type", "selector")
+                .put("outbounds", JSONArray())
+            outbounds.put(selector)
+        }
+        val selectorTag = selector.optString("tag").ifBlank { "qbernet-ping-select" }
+        selector.put("tag", selectorTag)
+        val list = selector.optJSONArray("outbounds") ?: JSONArray().also {
+            selector.put("outbounds", it)
+        }
+        val values = (0 until list.length())
+            .map { list.optString(it) }
+            .filter(String::isNotBlank)
+            .toMutableList()
+        servers.forEach { server ->
+            if (!values.contains(server.id)) values.add(server.id)
+        }
+        val normalized = JSONArray()
+        values.forEach { normalized.put(it) }
+        selector.put("outbounds", normalized)
+        selector.put("default", servers.first().id)
+
+        for (index in 0 until outbounds.length()) {
+            val item = outbounds.optJSONObject(index) ?: continue
+            item.remove("domain_resolver")
+            if (item.optString("type") != "selector") {
+                item.remove("detour")
+            }
+        }
+
+        val route = config.optJSONObject("route") ?: JSONObject().also {
+            config.put("route", it)
+        }
+        route.put("final", selectorTag)
+        route.put("auto_detect_interface", true)
+        route.put("rules", JSONArray())
+        route.remove("rule_set")
+
+        config.put(
+            "inbounds",
+            JSONArray().put(
+                JSONObject()
+                    .put("type", "mixed")
+                    .put("tag", "ping-in")
+                    .put("listen", "127.0.0.1")
+                    .put("listen_port", mixedPort),
+            ),
+        )
+        config.put(
+            "dns",
+            JSONObject().put(
+                "servers",
+                JSONArray().put(
+                    JSONObject()
+                        .put("tag", "ping-dns")
+                        .put("address", dnsAddress),
+                ),
+            ),
+        )
+        config.put(
+            "log",
+            JSONObject()
+                .put("disabled", true)
+                .put("level", "error")
+                .put("timestamp", false),
+        )
+        config.put(
+            "experimental",
+            JSONObject().put(
+                "clash_api",
+                JSONObject()
+                    .put("external_controller", "127.0.0.1:$apiPort")
+                    .put("external_ui", "")
+                    .put("secret", "")
+                    .put("default_mode", "global"),
+            ),
+        )
+        return ProxyPingConfig(config.toString(), selectorTag)
     }
 
     private fun parseLines(value: String): List<String> =

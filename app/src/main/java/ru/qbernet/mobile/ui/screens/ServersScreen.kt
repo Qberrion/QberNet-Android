@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.qbernet.mobile.data.ServerInfo
+import ru.qbernet.mobile.data.PingMethod
 import ru.qbernet.mobile.data.UiState
 import ru.qbernet.mobile.ui.components.EmptyState
 import ru.qbernet.mobile.ui.components.FilterChip
@@ -140,7 +141,7 @@ fun ServersScreen(
         ScreenHeader(
             eyebrow = "локации",
             title = "Серверы",
-            subtitle = "Выберите локацию. Пинг — ICMP-отклик до сервера.",
+            subtitle = "Выберите локацию. Пинг — ${pingMethodLabel(state.settings.pingMethod)}.",
             actions = {
                 IconButton(onClick = onPingAll, enabled = !state.serversPinging) {
                     if (state.serversPinging) {
@@ -251,6 +252,12 @@ fun ServersScreen(
         }
 
         Spacer(Modifier.height(8.dp))
+        Text(
+            "Метод: ${pingMethodLabel(state.settings.pingMethod)}",
+            color = QberDim,
+            fontSize = 8.5.sp,
+            modifier = Modifier.padding(start = 2.dp),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier
@@ -467,6 +474,12 @@ fun ServersScreen(
 }
 
 private val ColorWhite = androidx.compose.ui.graphics.Color.White
+
+private fun pingMethodLabel(method: PingMethod): String = when (method) {
+    PingMethod.Icmp -> "ICMP"
+    PingMethod.Tcp -> "TCP"
+    PingMethod.Proxy -> "через прокси"
+}
 
 @Composable
 private fun DetailRow(label: String, value: String) {

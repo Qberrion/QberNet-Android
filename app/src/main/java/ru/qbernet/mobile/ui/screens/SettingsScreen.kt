@@ -310,9 +310,20 @@ fun SettingsScreen(
                     options = listOf(
                         PingMethod.Icmp to "ICMP",
                         PingMethod.Tcp to "TCP",
+                        PingMethod.Proxy to "Прокси",
                     ),
                     selected = pingMethod,
                     onSelect = { pingMethod = it },
+                )
+                Text(
+                    when (pingMethod) {
+                        PingMethod.Icmp -> "Системный ICMP ping. Быстро и без VPN."
+                        PingMethod.Tcp -> "TCP-подключение до host:port. Работает без VPN."
+                        PingMethod.Proxy -> "Временное ядро sing-box поднимает каждый сервер и проверяет его через SOCKS5. Медленнее, но показывает реальную доступность через прокси."
+                    },
+                    color = QberDim,
+                    fontSize = 8.5.sp,
+                    lineHeight = 12.sp,
                 )
                 ToggleRow(
                     title = "Пинг при запуске",

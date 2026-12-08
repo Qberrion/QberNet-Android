@@ -134,6 +134,42 @@ class FeatureParsingTest {
     }
 
     @Test
+    fun buildsProxyPingSelectConfig() {
+        val raw = """
+            {
+              "outbounds": [
+                {"tag": "Server A", "type": "vless", "server": "a.example", "server_port": 443},
+                {"tag": "direct", "type": "direct"}
+              ],
+              "inbounds": [{"type": "tun", "tag": "tun-in"}],
+              "route": {"rules": [{"outbound": "direct", "ip_is_private": true}]},
+              "experimental": {"cache_file": {"enabled": true, "path": "test.db"}}
+            }
+        """.trimIndent()
+        val built = SubscriptionParser.buildProxyPingSelectConfig(raw, 12345, 12346)!!
+        val ping = JSONObject(built.json)
+        assertEquals(built.selectorTag, ping.getJSONObject("route").getString("final"))
+        assertEquals(1, ping.getJSONArray("inbounds").length())
+        assertEquals(
+            12346,
+            ping.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port"),
+        )
+        assertEquals(0, ping.getJSONObject("route").getJSONArray("rules").length())
+        assertEquals(
+            "127.0.0.1:12345",
+            ping.getJSONObject("experimental")
+                .getJSONObject("clash_api")
+                .getString("external_controller"),
+        )
+        assertFalse(ping.getJSONObject("experimental").has("cache_file"))
+        val selector = (0 until ping.getJSONArray("outbounds").length())
+            .map { ping.getJSONArray("outbounds").getJSONObject(it) }
+            .first { it.optString("tag") == built.selectorTag }
+        assertTrue(selector.getJSONArray("outbounds").toString().contains("Server A"))
+        assertEquals("Server A", selector.getString("default"))
+    }
+
+    @Test
     fun parsesTransactionPagination() {
         val page = AccountParser.parseTransactionPage(
             JSONObject("""{"items":[],"total":42,"page":2,"pages":3,"per_page":20}"""),
