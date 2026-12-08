@@ -250,7 +250,40 @@ object SubscriptionParser {
                 ?.put("store_fakeip", false)
         }
 
+        applyExpertOptions(outbounds, settings)
         return config.toString()
+    }
+
+    /**
+     * Applies the expert multiplexing and TLS fragmentation options to every
+     * proxy outbound. QUIC-based transports (Hysteria2, TUIC) and WireGuard
+     * cannot be multiplexed, so they are skipped just like in the desktop app.
+     */
+    private fun applyExpertOptions(outbounds: JSONArray, settings: AppSettings) {
+        if (!settings.mux && !settings.fragment) return
+        for (index in 0 until outbounds.length()) {
+            val item = outbounds.optJSONObject(index) ?: continue
+            val type = item.optString("type")
+            if (type in setOf("direct", "block", "dns", "selector", "urltest")) continue
+            if (settings.mux && type !in setOf("hysteria2", "tuic", "wireguard")) {
+                item.put(
+                    "multiplex",
+                    JSONObject()
+                        .put("enabled", true)
+                        .put("protocol", settings.muxProtocol.ifBlank { "smux" })
+                        .put("max_streams", settings.muxMaxStreams.coerceIn(1, 256))
+                        .put("padding", settings.muxPadding),
+                )
+            }
+            if (settings.fragment) {
+                val tls = item.optJSONObject("tls") ?: continue
+                tls.put("fragment", true)
+                tls.put(
+                    "fragment_fallback_delay",
+                    settings.fragmentFallbackDelay.ifBlank { "500ms" },
+                )
+            }
+        }
     }
 
     /**
@@ -362,6 +395,21 @@ object SubscriptionParser {
             ),
         )
         return ProxyPingConfig(config.toString(), selectorTag)
+    }
+
+    /** Returns a copy of a single server outbound, ready to be used as a chain hop. */
+    fun extractOutbound(raw: String, id: String): JSONObject? {
+        val config = JSONObject(raw)
+        val outbounds = config.optJSONArray("outbounds") ?: return null
+        for (index in 0 until outbounds.length()) {
+            val item = outbounds.optJSONObject(index) ?: continue
+            if (item.optString("tag") != id) continue
+            val copy = JSONObject(item.toString())
+            copy.remove("detour")
+            copy.remove("domain_resolver")
+            return copy
+        }
+        return null
     }
 
     private fun parseLines(value: String): List<String> =

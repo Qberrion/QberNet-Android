@@ -122,6 +122,24 @@ enum class SubscriptionSource {
     File,
 }
 
+enum class TunnelKind {
+    Server,
+    Warp,
+}
+
+enum class AppLanguage {
+    Ru,
+    En,
+}
+
+data class WarpUi(
+    val registered: Boolean = false,
+    val accountType: String = "",
+    val endpoint: String = "",
+    val address: String = "",
+    val busy: Boolean = false,
+)
+
 data class AppEntry(
     val packageName: String,
     val label: String,
@@ -159,6 +177,14 @@ data class AppSettings(
     val settingsLevel: SettingsLevel = SettingsLevel.Novice,
     val notifications: Boolean = true,
     val logLevel: LogLevel = LogLevel.Info,
+    val mux: Boolean = false,
+    val muxProtocol: String = "smux",
+    val muxMaxStreams: Int = 8,
+    val muxPadding: Boolean = false,
+    val fragment: Boolean = false,
+    val fragmentFallbackDelay: String = "500ms",
+    val warpChain: Boolean = false,
+    val language: AppLanguage = AppLanguage.Ru,
 )
 
 data class NetworkStats(
@@ -251,7 +277,9 @@ data class UiState(
     val pingBusy: Boolean = false,
     val topupBusy: Boolean = false,
     val notice: String? = null,
-    val version: String = "0.4.1",
+    val warp: WarpUi = WarpUi(),
+    val tunnelKind: TunnelKind = TunnelKind.Server,
+    val version: String = "0.5.0",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

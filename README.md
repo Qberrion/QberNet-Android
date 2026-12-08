@@ -17,8 +17,13 @@
   ICMP/TCP/прокси-пинг, карточка сервера с копированием хоста.
 - Пинг через прокси: одно временное ядро sing-box, переключение сервера через
   локальный Clash API и SOCKS5-проба через выбранный сервер.
-- Подписки: QberNet + внешние sing-box URL и локальные JSON-профили, активный
-  источник, обновление, копирование ссылки, удаление.
+- Подписки: QberNet + внешние URL и локальные файлы в форматах sing-box JSON,
+  Clash/mihomo YAML, Xray JSON и списки vless/vmess/trojan/ss/hysteria2/tuic —
+  формат определяется автоматически и конвертируется в sing-box.
+- Cloudflare WARP: автоматическая регистрация, WARP+ лицензия, подключение через
+  WireGuard и опциональная цепочка «сначала VPN-сервер, затем WARP».
+- Mux (smux/yamux/h2mux с padding) и фрагментация TLS для обхода DPI; RU/EN
+  переключение интерфейса.
 - VPN через `sing-box` (`libbox.aar`) и Android `VpnService`.
 - Per-app split tunneling: режимы «Выкл», «Исключить», «Только» и выбор
   приложений с поиском.
@@ -27,9 +32,10 @@
 - Диагностика: публичный IP, страна/провайдер, IPv6-утечка, системные DNS,
   5 проб пинга (min/avg/max/джиттер/потери), история сессий, отчёт в share.
 - Логи: приложение/ядро, уровни DEBUG/INFO/WARN/ERROR, поиск, автоскролл.
-- Настройки: новичок/эксперт, DNS-пресеты, MTU, IPv6, LAN bypass, ping method,
-  TUN stack, strict route, маршрутизация RU-напрямую, bypass-домены/IP, лог,
-  сброс, системный kill switch, проверка обновлений.
+- Настройки: язык RU/EN, новичок/эксперт, DNS-пресеты, MTU, IPv6, LAN bypass,
+  ping method, TUN stack, strict route, mux, фрагментация TLS, маршрутизация
+  RU-напрямую, bypass-домены/IP, лог, сброс, системный kill switch,
+  проверка обновлений.
 - Командный поиск: страницы, действия и серверы.
 - Проверка обновлений через GitHub Releases этого репозитория.
 
@@ -48,8 +54,10 @@ MTU, DNS или IPv6 активный VPN автоматически перез�
 ## Стек
 
 - Kotlin 2.0, Jetpack Compose, Material 3.
-- `libbox.aar` 1.12.25 (sing-box) — TUN, VLESS/VMess/Trojan/Hysteria2/TUIC/SS.
+- `libbox.aar` 1.12.25 (sing-box) — TUN, VLESS/VMess/Trojan/Hysteria2/TUIC/SS,
+  WireGuard/WARP-эндпоинт.
 - OkHttp + `org.json` — Bedolaga Cabinet API.
+- SnakeYAML — импорт Clash/mihomo-профилей.
 - EncryptedSharedPreferences — токены, HWID, настройки.
 - Android `VpnService` + foreground service с типом `specialUse`.
 
@@ -82,7 +90,7 @@ Release подписывается ключом `.secrets/qbernet-mobile.jks` (a
 ## Релиз
 
 ```powershell
-.\scripts\release-android.ps1 -Version 0.4.1
+.\scripts\release-android.ps1 -Version 0.5.0
 ```
 
 Скрипт собирает APK, кладёт его в `dist/`, считает SHA-256, создаёт/обновляет
@@ -121,5 +129,11 @@ HWID: `UUID.nameUUIDFromBytes("qbernet:" + ANDROID_ID)`; при отсутств
   используется `InetAddress.isReachable`, и значение может быть менее точным.
 - BRIDGE-серверы показываются после обычных: на части сетей они не работают
   с libbox 1.12.x, обычные локации работают.
+- Noise/noise-транспорт есть только в Xray-core; в Android-сборке вместо него
+  доступна фрагментация TLS.
+- WARP через VPN-сервер (chain) зависит от UDP-over-proxy и может быть
+  медленнее прямого WARP; по умолчанию цепочка выключена.
+- Английская локализация покрывает интерфейс и основные сообщения; часть
+  длинных пояснений может оставаться на русском.
 
 Подробности: [`docs/MOBILE.md`](docs/MOBILE.md).

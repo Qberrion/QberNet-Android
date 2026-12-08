@@ -21,8 +21,9 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
+import ru.qbernet.mobile.ui.components.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ru.qbernet.mobile.ui.components.LogoBadge
+import ru.qbernet.mobile.ui.components.LocalAppLanguage
 import ru.qbernet.mobile.ui.screens.AccountScreen
 import ru.qbernet.mobile.ui.screens.AppPickerScreen
 import ru.qbernet.mobile.ui.screens.CommandPaletteScreen
@@ -55,6 +57,7 @@ import ru.qbernet.mobile.ui.theme.QberPrimary
 import ru.qbernet.mobile.ui.theme.QberSecondary
 import ru.qbernet.mobile.ui.theme.QberSurface
 import ru.qbernet.mobile.ui.theme.QberText
+import ru.qbernet.mobile.i18n.Translator
 
 private data class Tab(
     val route: String,
@@ -97,10 +100,14 @@ fun QberRoot(viewModel: AppViewModel) {
         return
     }
     if (!state.authed) {
-        LoginScreen(state = state, onLogin = viewModel::login)
+        CompositionLocalProvider(LocalAppLanguage provides state.settings.language) {
+            LoginScreen(state = state, onLogin = viewModel::login)
+        }
         return
     }
-    MainScaffold(viewModel = viewModel, state = state)
+    CompositionLocalProvider(LocalAppLanguage provides state.settings.language) {
+        MainScaffold(viewModel = viewModel, state = state)
+    }
 }
 
 @Composable
@@ -114,7 +121,7 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
     LaunchedEffect(state.notice) {
         val notice = state.notice
         if (!notice.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(notice)
+            snackbarHostState.showSnackbar(Translator.translate(notice))
             viewModel.clearNotice()
         }
     }
@@ -185,6 +192,11 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                     onImportContent = viewModel::importSubscriptionContent,
                     onSync = viewModel::refresh,
                     onOpenAccount = { navigateTab(navController, "account") },
+                    onWarpRegister = viewModel::registerWarp,
+                    onWarpConnect = viewModel::connectWarp,
+                    onWarpDisconnect = viewModel::disconnectWarp,
+                    onWarpLicense = viewModel::applyWarpLicense,
+                    onWarpChainChange = viewModel::setWarpChain,
                 )
             }
             composable("account") {

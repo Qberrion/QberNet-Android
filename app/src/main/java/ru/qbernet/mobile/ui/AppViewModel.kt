@@ -33,6 +33,8 @@ import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.AuthExpiredException
 import ru.qbernet.mobile.data.ConnectionSession
 import ru.qbernet.mobile.data.DiagnosticsClient
+import ru.qbernet.mobile.data.ImportParser
+import ru.qbernet.mobile.data.ImportedProfile
 import ru.qbernet.mobile.data.LogLevel
 import ru.qbernet.mobile.data.LogStore
 import ru.qbernet.mobile.data.NetworkStats
@@ -47,7 +49,14 @@ import ru.qbernet.mobile.data.SubscriptionParser
 import ru.qbernet.mobile.data.SubscriptionSource
 import ru.qbernet.mobile.data.SubscriptionSourceInfo
 import ru.qbernet.mobile.data.SubscriptionStore
+import ru.qbernet.mobile.data.TunnelKind
 import ru.qbernet.mobile.data.UiState
+import ru.qbernet.mobile.data.WarpClient
+import ru.qbernet.mobile.data.WarpConfig
+import ru.qbernet.mobile.data.WarpProfile
+import ru.qbernet.mobile.data.WarpStore
+import ru.qbernet.mobile.data.WarpUi
+import ru.qbernet.mobile.i18n.Translator
 import ru.qbernet.mobile.vpn.PingUtil
 import ru.qbernet.mobile.vpn.ProxyPinger
 import ru.qbernet.mobile.vpn.VpnController
@@ -63,12 +72,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val subscriptions = SubscriptionStore(application)
     private val diagnosticsClient = DiagnosticsClient(application)
     private val proxyPinger by lazy { ProxyPinger(application) }
+    private val warpStore = WarpStore(application)
+    private val warpClient = WarpClient()
 
     private val _state = MutableStateFlow(UiState(version = BuildConfig.VERSION_NAME))
     val state = _state.asStateFlow()
 
     private var settings: AppSettings = session.loadSettings()
     private var rawConfig: String? = null
+    private var warpProfile: WarpProfile? = null
     private var autoConnectAttempted = false
     private var restartJob: Job? = null
     private var networkJob: Job? = null
@@ -82,6 +94,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var activeSessionBaseTx: Long = 0L
 
     init {
+        Translator.language = settings.language
         viewModelScope.launch {
             VpnState.status.collect { status ->
                 handleVpnStatus(status)
@@ -93,11 +106,178 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         restoreSession()
+        warpProfile = warpStore.load()
+        _state.update { it.copy(warp = warpUi(warpProfile)) }
+        if (warpProfile == null && session.hasSession) {
+            bootstrapWarp()
+        }
+    }
+
+    private fun warpUi(profile: WarpProfile?, busy: Boolean = false): WarpUi =
+        if (profile == null) {
+            WarpUi(busy = busy)
+        } else {
+            WarpUi(
+                registered = true,
+                accountType = profile.accountType,
+                endpoint = "${profile.endpoint}:${profile.port}",
+                address = profile.addressV4,
+                busy = busy,
+            )
+        }
+
+    private fun bootstrapWarp() {
+        viewModelScope.launch {
+            val profile = withContext(Dispatchers.IO) {
+                runCatching { warpClient.register() }.getOrNull()
+            } ?: return@launch
+            warpStore.save(profile)
+            warpProfile = profile
+            _state.update { it.copy(warp = warpUi(profile, it.warp.busy)) }
+            LogStore.add("WARP зарегистрирован автоматически", LogLevel.Info, "warp")
+        }
+    }
+
+    fun registerWarp() {
+        if (_state.value.warp.busy) return
+        _state.update { it.copy(warp = it.warp.copy(busy = true)) }
+        viewModelScope.launch {
+            try {
+                val profile = withContext(Dispatchers.IO) { warpClient.register() }
+                warpStore.save(profile)
+                warpProfile = profile
+                _state.update {
+                    it.copy(warp = warpUi(profile), notice = "WARP зарегистрирован")
+                }
+                LogStore.add("WARP зарегистрирован", LogLevel.Info, "warp")
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        warp = it.warp.copy(busy = false),
+                        notice = warpError(error),
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyWarpLicense(license: String) {
+        val profile = warpProfile
+        if (_state.value.warp.busy || license.isBlank()) return
+        if (profile == null) {
+            _state.update { it.copy(notice = "Сначала зарегистрируйте WARP") }
+            return
+        }
+        _state.update { it.copy(warp = it.warp.copy(busy = true)) }
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    warpClient.applyLicense(profile, license)
+                }
+                warpStore.save(updated)
+                warpProfile = updated
+                _state.update {
+                    it.copy(
+                        warp = warpUi(updated),
+                        notice = "WARP+: ${updated.accountType}",
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        warp = it.warp.copy(busy = false),
+                        notice = error.message ?: "Не удалось активировать WARP+",
+                    )
+                }
+            }
+        }
+    }
+
+    fun setWarpChain(enabled: Boolean) {
+        if (settings.warpChain == enabled) return
+        settings = settings.copy(warpChain = enabled)
+        session.saveSettings(settings)
+        _state.update { it.copy(settings = settings) }
+    }
+
+    fun connectWarp() {
+        val profile = warpProfile
+        if (profile == null) {
+            _state.update { it.copy(notice = "Сначала зарегистрируйте WARP") }
+            return
+        }
+        if (!VpnController.hasPermission(getApplication())) {
+            _state.update { it.copy(notice = "Разрешите подключение VPN") }
+            return
+        }
+        viewModelScope.launch {
+            val resolvedEndpoint = withContext(Dispatchers.IO) {
+                runCatching {
+                    java.net.InetAddress.getByName(profile.endpoint).hostAddress
+                }.getOrNull()
+            }
+            // sing-box 1.12 fails to start a WireGuard endpoint that combines a
+            // domain address with a detour, so dial the anycast IP directly.
+            val effective = resolvedEndpoint
+                ?.takeIf { it.isNotBlank() }
+                ?.let { profile.copy(endpoint = it) }
+                ?: profile
+            val chain = if (settings.warpChain) selectedOutbound() else null
+            try {
+                val config = WarpConfig.build(effective, settings, chain)
+                startTunnel(config, TunnelKind.Warp)
+                _state.update {
+                    it.copy(
+                        notice = if (chain != null) {
+                            "WARP подключён через VPN-сервер"
+                        } else {
+                            "WARP подключён"
+                        },
+                    )
+                }
+                LogStore.add(
+                    if (chain != null) "WARP подключён через VPN-сервер" else "WARP подключён",
+                    LogLevel.Info,
+                    "warp",
+                )
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(notice = error.message ?: "Не удалось собрать конфигурацию WARP")
+                }
+            }
+        }
+    }
+
+    fun disconnectWarp() {
+        VpnController.stop(getApplication())
+    }
+
+    private fun selectedOutbound(): org.json.JSONObject? {
+        val raw = rawConfig ?: return null
+        val id = _state.value.selectedServerId ?: return null
+        return runCatching { SubscriptionParser.extractOutbound(raw, id) }
+            .getOrNull()
+            ?.also { it.put("tag", "chain") }
+    }
+
+    private fun warpError(error: Exception): String = when (error) {
+        is java.io.IOException ->
+            "Cloudflare недоступен. Включите VPN-сервер и повторите регистрацию WARP."
+        else -> error.message ?: "Не удалось зарегистрировать WARP"
     }
 
     private fun handleVpnStatus(status: VpnStatus) {
         val previous = _state.value.vpnStatus
-        _state.update { it.copy(vpnStatus = status) }
+        _state.update {
+            it.copy(
+                vpnStatus = status,
+                tunnelKind = if (status == VpnStatus.Stopped || status == VpnStatus.Error) {
+                    TunnelKind.Server
+                } else {
+                    it.tunnelKind
+                },
+            )
+        }
         if (status == VpnStatus.Connected && previous != VpnStatus.Connected) {
             startSession()
             startNetworkTracking()
@@ -552,10 +732,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         try {
             val config = SubscriptionParser.buildConfig(raw, selected, settings)
-            VpnController.writeConfig(getApplication(), config)
-            VpnController.start(getApplication())
+            startTunnel(config, TunnelKind.Server)
         } catch (error: Exception) {
             _state.update { it.copy(notice = error.message ?: "Не удалось собрать конфигурацию") }
+        }
+    }
+
+    /**
+     * Writes a config and (re)starts the VpnService. If a tunnel of any kind is
+     * already running it is stopped first, because the service reads its config
+     * only once at startup.
+     */
+    private fun startTunnel(config: String, kind: TunnelKind) {
+        val status = VpnState.status.value
+        if (status == VpnStatus.Connected || status == VpnStatus.Starting) {
+            viewModelScope.launch {
+                VpnController.stop(getApplication())
+                delay(600)
+                try {
+                    VpnController.writeConfig(getApplication(), config)
+                    VpnController.start(getApplication())
+                    _state.update { it.copy(tunnelKind = kind) }
+                } catch (error: Exception) {
+                    _state.update {
+                        it.copy(notice = error.message ?: "Не удалось запустить туннель")
+                    }
+                }
+            }
+        } else {
+            VpnController.writeConfig(getApplication(), config)
+            VpnController.start(getApplication())
+            _state.update { it.copy(tunnelKind = kind) }
         }
     }
 
@@ -570,6 +777,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             mtu = next.mtu.coerceIn(1200, 9000),
         )
         session.saveSettings(settings)
+        Translator.language = settings.language
         _state.update { it.copy(settings = settings) }
 
         val connectionChanged =
@@ -583,7 +791,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 previous.routingPreset != settings.routingPreset ||
                 previous.bypassDomains != settings.bypassDomains ||
                 previous.bypassIps != settings.bypassIps ||
-                previous.logLevel != settings.logLevel
+                previous.logLevel != settings.logLevel ||
+                previous.mux != settings.mux ||
+                previous.muxProtocol != settings.muxProtocol ||
+                previous.muxMaxStreams != settings.muxMaxStreams ||
+                previous.muxPadding != settings.muxPadding ||
+                previous.fragment != settings.fragment ||
+                previous.fragmentFallbackDelay != settings.fragmentFallbackDelay
         if (connectionChanged) {
             restartVpnIfConnected()
         }
@@ -594,6 +808,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val selected = settings.selectedServerId
         settings = AppSettings(serverUrl = serverUrl, selectedServerId = selected)
         session.saveSettings(settings)
+        Translator.language = settings.language
         _state.update { it.copy(settings = settings) }
         restartVpnIfConnected()
     }
@@ -673,10 +888,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val status = VpnState.status.value
         if (status != VpnStatus.Connected && status != VpnStatus.Starting) return
         restartJob?.cancel()
+        val kind = _state.value.tunnelKind
         restartJob = viewModelScope.launch {
             VpnController.stop(getApplication())
             delay(500)
-            connectVpn()
+            if (kind == TunnelKind.Warp) {
+                connectWarp()
+            } else {
+                connectVpn()
+            }
         }
     }
 
@@ -749,17 +969,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val source = _state.value.subscriptions.firstOrNull { it.id == id } ?: return
         viewModelScope.launch {
             try {
-                val raw = subscriptions.raw(id)
+                val stored = subscriptions.raw(id)
                     ?: source.url?.let { api.fetchSubscription(it) }
                     ?: throw ApiException("Нет сохранённой конфигурации")
-                val config = JSONObject(raw)
+                val imported = ImportParser.parse(stored)
+                val config = JSONObject(imported.raw)
                 val servers = SubscriptionParser.parseServers(config)
                 if (servers.isEmpty()) {
                     throw ApiException("В подписке нет доступных серверов")
                 }
-                subscriptions.saveRaw(id, raw)
+                subscriptions.saveRaw(id, imported.raw)
                 subscriptions.setActiveId(id)
-                rawConfig = raw
+                rawConfig = imported.raw
                 val favorites = _state.value.favorites
                 val recent = _state.value.recentServers
                 val selected = settings.selectedServerId
@@ -796,8 +1017,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(syncing = true) }
             try {
                 val raw = api.fetchSubscription(trimmed)
+                val imported = ImportParser.parse(raw)
                 val id = subscriptions.newId("url")
-                val count = saveImported(raw, id, name.ifBlank { Uri.parse(trimmed).host ?: "Подписка" }, SubscriptionSource.Url, trimmed)
+                val count = saveImported(imported, id, name.ifBlank { Uri.parse(trimmed).host ?: "Подписка" }, SubscriptionSource.Url, trimmed)
                 _state.update {
                     it.copy(
                         syncing = false,
@@ -820,9 +1042,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun importSubscriptionContent(raw: String, name: String) {
         viewModelScope.launch {
             try {
+                val imported = ImportParser.parse(raw)
                 val id = subscriptions.newId("file")
                 val count = saveImported(
-                    raw,
+                    imported,
                     id,
                     name.ifBlank { "Локальный профиль" },
                     SubscriptionSource.File,
@@ -844,30 +1067,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun saveImported(
-        raw: String,
+        imported: ImportedProfile,
         id: String,
         name: String,
         source: SubscriptionSource,
         url: String?,
     ): Int {
-        val config = JSONObject(raw)
-        val servers = SubscriptionParser.parseServers(config)
+        val servers = SubscriptionParser.parseServers(JSONObject(imported.raw))
         if (servers.isEmpty()) {
             throw ApiException("В профиле нет серверов sing-box")
         }
-        subscriptions.saveRaw(id, raw)
+        subscriptions.saveRaw(id, imported.raw)
         subscriptions.upsert(
             SubscriptionSourceInfo(
                 id = id,
                 name = name,
                 source = source,
                 url = url,
-                format = "sing-box",
+                format = imported.format,
                 serverCount = servers.size,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
-        return servers.size
+        return imported.serverCount
     }
 
     fun refreshSubscription(id: String) {
@@ -884,10 +1106,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(syncing = true) }
             try {
                 val raw = api.fetchSubscription(source.url)
-                val count = saveImported(raw, id, source.name, source.source, source.url)
+                val imported = ImportParser.parse(raw)
+                val count = saveImported(imported, id, source.name, source.source, source.url)
                 if (_state.value.activeSubscriptionId == id) {
-                    rawConfig = raw
-                    val servers = SubscriptionParser.parseServers(JSONObject(raw))
+                    rawConfig = imported.raw
+                    val servers = SubscriptionParser.parseServers(JSONObject(imported.raw))
                     _state.update {
                         it.copy(
                             syncing = false,

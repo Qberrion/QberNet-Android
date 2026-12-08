@@ -31,6 +31,12 @@ texts are available in the upstream repositories.
 - License: Apache-2.0
 - Role: application language and coroutines runtime.
 
+## SnakeYAML
+
+- Project: https://bitbucket.org/snakeyaml/snakeyaml
+- License: Apache-2.0
+- Role: parsing Clash/mihomo YAML profiles on import.
+
 ## org.json
 
 - Project: https://github.com/douglascrockford/JSON-java

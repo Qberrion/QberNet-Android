@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -40,12 +42,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import ru.qbernet.mobile.ui.components.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +67,7 @@ import ru.qbernet.mobile.data.SUBSCRIPTION_BEDOLAGA
 import ru.qbernet.mobile.data.SubscriptionSource
 import ru.qbernet.mobile.data.SubscriptionSourceInfo
 import ru.qbernet.mobile.data.UiState
+import ru.qbernet.mobile.data.WarpUi
 import ru.qbernet.mobile.ui.components.EmptyState
 import ru.qbernet.mobile.ui.components.ProtocolBadge
 import ru.qbernet.mobile.ui.components.QCard
@@ -89,12 +95,18 @@ fun SubscriptionsScreen(
     onImportContent: (String, String) -> Unit,
     onSync: () -> Unit,
     onOpenAccount: () -> Unit,
+    onWarpRegister: () -> Unit,
+    onWarpConnect: () -> Unit,
+    onWarpDisconnect: () -> Unit,
+    onWarpLicense: (String) -> Unit,
+    onWarpChainChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var importOpen by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
+    var warpLicense by rememberSaveable { mutableStateOf("") }
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -271,6 +283,23 @@ fun SubscriptionsScreen(
             }
         }
 
+        WarpCard(
+            warp = state.warp,
+            chain = state.settings.warpChain,
+            active = state.tunnelKind == ru.qbernet.mobile.data.TunnelKind.Warp &&
+                state.vpnStatus == ru.qbernet.mobile.vpn.VpnStatus.Connected,
+            license = warpLicense,
+            onLicenseChange = { warpLicense = it },
+            onRegister = onWarpRegister,
+            onConnect = onWarpConnect,
+            onDisconnect = onWarpDisconnect,
+            onLicense = {
+                onWarpLicense(warpLicense)
+                warpLicense = ""
+            },
+            onChainChange = onWarpChainChange,
+        )
+
         SectionLabel("Все источники", "Активна всегда одна")
         if (state.subscriptions.isEmpty()) {
             QCard {
@@ -313,15 +342,18 @@ fun SubscriptionsScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "Android-ядро sing-box принимает JSON-конфиги. Clash/YAML и Xray JSON " +
-                        "нужно предварительно конвертировать в sing-box.",
+                    "Поддерживаются sing-box JSON, Clash YAML, Xray JSON и списки ссылок: " +
+                        "vless, vmess, trojan, ss, hysteria2, tuic. Формат определяется " +
+                        "автоматически и конвертируется в sing-box.",
                     color = QberDim,
                     fontSize = 9.5.sp,
                     lineHeight = 14.sp,
                 )
                 FormatRow("sing-box", "Нативный JSON конфиг · рекомендуется", QberSecondary)
+                FormatRow("Clash / mihomo", "YAML с блоком proxies · конвертируется", QberSecondary)
+                FormatRow("Xray JSON", "Config или массив профилей · конвертируется", QberSecondary)
+                FormatRow("Ссылки", "vless / vmess / trojan / ss / hysteria2 / tuic", QberAmber)
                 FormatRow("QberNet", "Подписка из кабинета · автообновление", QberGreen)
-                FormatRow("Файл", "Локальный JSON · без автообновления", QberAmber)
             }
         }
 
@@ -343,7 +375,7 @@ fun SubscriptionsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Ссылка на sing-box JSON или локальный файл.",
+                        "Ссылка на подписку любого поддерживаемого формата или локальный файл.",
                         color = QberDim,
                         fontSize = 10.sp,
                     )
@@ -364,13 +396,13 @@ fun SubscriptionsScreen(
                         shape = RoundedCornerShape(12.dp),
                         colors = importFieldColors(),
                     )
-                    TextButton(onClick = { filePicker.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                    TextButton(onClick = { filePicker.launch(arrayOf("application/json", "text/plain", "application/yaml", "*/*")) }) {
                         Icon(Icons.Rounded.FileOpen, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Выбрать JSON-файл", fontSize = 10.sp)
+                        Text("Выбрать файл", fontSize = 10.sp)
                     }
                     Text(
-                        "WARP, Clash и Xray-профили в этой версии не импортируются.",
+                        "Поддерживаются sing-box JSON, Clash YAML, Xray JSON и списки ссылок.",
                         color = QberDim,
                         fontSize = 8.5.sp,
                     )
@@ -397,6 +429,155 @@ fun SubscriptionsScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun WarpCard(
+    warp: WarpUi,
+    chain: Boolean,
+    active: Boolean,
+    license: String,
+    onLicenseChange: (String) -> Unit,
+    onRegister: () -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onLicense: () -> Unit,
+    onChainChange: (Boolean) -> Unit,
+) {
+    QCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(QberAmber.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Cloud, null, tint = QberAmber, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Cloudflare WARP",
+                        color = QberText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (warp.registered) {
+                            "Аккаунт: ${warp.accountType.ifBlank { "free" }}"
+                        } else {
+                            "Бесплатный WireGuard-профиль Cloudflare"
+                        },
+                        color = QberDim,
+                        fontSize = 9.sp,
+                    )
+                }
+                StatusPill(
+                    text = if (active) "active" else if (warp.registered) "ready" else "new",
+                    color = if (active) QberGreen else if (warp.registered) QberSecondary else QberDim,
+                )
+            }
+            Text(
+                if (warp.registered) {
+                    "Endpoint ${warp.endpoint} · ${warp.address}"
+                } else {
+                    "Регистрация бесплатная и автоматическая. Если Cloudflare недоступен — " +
+                        "включите VPN-сервер и повторите."
+                },
+                color = QberDim,
+                fontSize = 9.sp,
+                lineHeight = 13.sp,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("WARP через VPN-сервер", color = QberText, fontSize = 11.5.sp)
+                    Text(
+                        "Сначала подключение к выбранному серверу, затем WARP. Обход блокировок Cloudflare.",
+                        color = QberDim,
+                        fontSize = 8.5.sp,
+                        lineHeight = 12.sp,
+                    )
+                }
+                Switch(
+                    checked = chain,
+                    onCheckedChange = onChainChange,
+                    enabled = warp.registered && !warp.busy,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = QberPrimary,
+                        uncheckedThumbColor = QberDim,
+                        uncheckedTrackColor = QberSurfaceHigh,
+                    ),
+                )
+            }
+            if (warp.registered) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = license,
+                        onValueChange = onLicenseChange,
+                        modifier = Modifier.weight(1f),
+                        label = { Text("WARP+ ключ (необязательно)", fontSize = 9.5.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = importFieldColors(),
+                    )
+                    TextButton(
+                        onClick = onLicense,
+                        enabled = license.isNotBlank() && !warp.busy,
+                    ) {
+                        Text("Активировать", fontSize = 10.sp)
+                    }
+                }
+            }
+            Button(
+                onClick = when {
+                    !warp.registered -> onRegister
+                    active -> onDisconnect
+                    else -> onConnect
+                },
+                enabled = !warp.busy,
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = when {
+                        !warp.registered -> QberPrimary
+                        active -> QberRed.copy(alpha = 0.85f)
+                        else -> QberPrimary
+                    },
+                    contentColor = Color.White,
+                ),
+            ) {
+                if (warp.busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        if (active) Icons.Rounded.Power else Icons.Rounded.Cloud,
+                        null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    when {
+                        !warp.registered -> "Зарегистрировать WARP"
+                        active -> "Отключить WARP"
+                        else -> "Подключить WARP"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 

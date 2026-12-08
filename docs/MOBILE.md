@@ -8,8 +8,10 @@ VPN работает через `sing-box` (`libbox.aar`) и `VpnService`.
 ## Стек
 
 - Kotlin 2.0, Jetpack Compose, Material 3.
-- `libbox.aar` 1.12.25 (sing-box) — TUN, VLESS/VMess/Trojan/Hysteria2/TUIC/SS.
+- `libbox.aar` 1.12.25 (sing-box) — TUN, VLESS/VMess/Trojan/Hysteria2/TUIC/SS,
+  WireGuard/WARP-эндпоинт.
 - OkHttp + `org.json` — Bedolaga Cabinet API.
+- SnakeYAML — импорт Clash/mihomo-профилей.
 - EncryptedSharedPreferences — токены, HWID, настройки.
 - Android `VpnService` + foreground service с типом `specialUse`.
 
@@ -32,8 +34,12 @@ scripts/      fetch-libbox.ps1, release-android.ps1
   статистика, быстрые действия и поиск.
 - Серверы: поиск, фильтры протоколов, избранное, сортировка, «лучший сервер»,
   ICMP/TCP/прокси-пинг и карточка сервера.
-- Подписки: QberNet + внешние sing-box URL и локальные JSON-профили,
-  активный источник, обновление, копирование ссылки, удаление.
+- Подписки: QberNet + внешние URL и локальные файлы в sing-box JSON,
+  Clash/mihomo YAML, Xray JSON и списках ссылок; формат определяется
+  автоматически и конвертируется в sing-box.
+- Cloudflare WARP: авторегистрация, WARP+, прямой WireGuard и цепочка через
+  выбранный VPN-сервер.
+- Mux (smux/yamux/h2mux, padding) и фрагментация TLS; язык RU/EN.
 - Подключение/отключение VPN, foreground-уведомление.
 - Аккаунт: профиль, тариф, автоплатёж, баланс, пополнение с методом/опцией,
   история платежей с пагинацией, устройства/HWID, реферальный код.
@@ -102,6 +108,53 @@ scripts/      fetch-libbox.ps1, release-android.ps1
 при активном основном VPN, потому что сам QberNet всегда исключён из туннеля.
 Результаты появляются в списке по мере проверки; недоступные ноды показывают
 «—».
+
+## WARP
+
+`WarpClient` регистрирует бесплатное устройство в публичном API Cloudflare
+(`/v0a2158/reg`), генерирует X25519-ключи (`Curve25519`, RFC 7748) и сохраняет
+WireGuard-профиль в `WarpStore`. `WarpConfig` собирает конфиг sing-box с TUN и
+`endpoints[type=wireguard]`.
+
+- Прямой режим проверен: `cloudflare.com/cdn-cgi/trace` показывает `warp=on`.
+- Цепочка «WARP через VPN-сервер» добавляет выбранный outbound как `chain` и
+  ставит `endpoint.detour = chain`. Из-за особенностей sing-box 1.12
+  WireGuard-эндпоинт с доменным адресом и detour не стартует, поэтому адрес
+  эндпоинта резолвится в IP перед сборкой конфига.
+- WARP использует отдельный `warp-cache.db`: общий `cache.db` открывается
+  глобальным libbox setup и самим ядром, что в bbolt-сборке приводит к
+  `panic: page already freed`.
+- По умолчанию цепочка выключена; прямой WARP стабильнее, chain — экспериментальный.
+
+## Mux и фрагментация
+
+В экспертных настройках:
+
+- `multiplex` добавляется каждому proxy-outbound, кроме Hysteria2, TUIC и
+  WireGuard; протокол smux/yamux/h2mux, `max_streams`, `padding`;
+- фрагментация включает `tls.fragment` и `tls.fragment_fallback_delay`;
+- noise недоступен: он есть только в Xray-core, а Android использует sing-box.
+
+## Импорт форматов
+
+`ImportParser` принимает:
+
+- sing-box JSON (как есть);
+- Xray JSON: одиночный конфиг, массив конфигов или массив outbound-объектов;
+- Clash/mihomo YAML с блоком `proxies:` (SnakeYAML, SafeConstructor);
+- списки ссылок `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`,
+  `tuic://`, в том числе base64-wrapped.
+
+Неподдерживаемые протоколы пропускаются; теги дедуплицируются. Результат
+сохраняется как обычный sing-box JSON и проходит тот же путь, что подписка.
+
+## Локализация
+
+`Translator` загружает словарь ПК-версии (`assets/i18n/ru-en.json`) и
+Android-оверлей (`assets/i18n/android-en.json`), плюс regex-паттерны для
+чисел, дат и плюрализации. Compose-обёртка `components/Text` переводит строку
+при рендере и читает язык из `LocalAppLanguage`, поэтому переключение RU/EN
+мгновенно перерисовывает весь интерфейс.
 
 ## API-контракт
 
@@ -182,4 +235,8 @@ API или формата подписки).
   используется `InetAddress.isReachable`, и значение может быть менее точным.
 - BRIDGE-серверы показываются после обычных: на части сетей они не работают
   с libbox 1.12.x, обычные локации работают.
+- Noise-транспорт есть только в Xray-core; в Android доступна фрагментация TLS.
+- WARP chain зависит от UDP-over-proxy и может быть медленным; по умолчанию
+  выключен.
+- Английская локализация покрывает интерфейс и основные сообщения.
 - Для сборки нужен Android SDK; на машине без SDK APK не соберётся.

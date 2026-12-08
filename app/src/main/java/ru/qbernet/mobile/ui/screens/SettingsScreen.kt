@@ -41,7 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
+import ru.qbernet.mobile.ui.components.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.qbernet.mobile.data.AppLanguage
 import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.LogLevel
 import ru.qbernet.mobile.data.PingMethod
@@ -114,6 +115,12 @@ fun SettingsScreen(
     var bypassDomains by rememberSaveable { mutableStateOf(state.settings.bypassDomains) }
     var bypassIps by rememberSaveable { mutableStateOf(state.settings.bypassIps) }
     var logLevel by rememberSaveable { mutableStateOf(state.settings.logLevel) }
+    var mux by rememberSaveable { mutableStateOf(state.settings.mux) }
+    var muxProtocol by rememberSaveable { mutableStateOf(state.settings.muxProtocol) }
+    var muxStreams by rememberSaveable { mutableStateOf(state.settings.muxMaxStreams.toString()) }
+    var muxPadding by rememberSaveable { mutableStateOf(state.settings.muxPadding) }
+    var fragment by rememberSaveable { mutableStateOf(state.settings.fragment) }
+    var fragmentDelay by rememberSaveable { mutableStateOf(state.settings.fragmentFallbackDelay) }
     var resetArmed by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(
@@ -130,6 +137,12 @@ fun SettingsScreen(
         state.settings.bypassDomains,
         state.settings.bypassIps,
         state.settings.logLevel,
+        state.settings.mux,
+        state.settings.muxProtocol,
+        state.settings.muxMaxStreams,
+        state.settings.muxPadding,
+        state.settings.fragment,
+        state.settings.fragmentFallbackDelay,
     ) {
         mtu = state.settings.mtu.toString()
         dns = state.settings.dns
@@ -144,6 +157,12 @@ fun SettingsScreen(
         bypassDomains = state.settings.bypassDomains
         bypassIps = state.settings.bypassIps
         logLevel = state.settings.logLevel
+        mux = state.settings.mux
+        muxProtocol = state.settings.muxProtocol
+        muxStreams = state.settings.muxMaxStreams.toString()
+        muxPadding = state.settings.muxPadding
+        fragment = state.settings.fragment
+        fragmentDelay = state.settings.fragmentFallbackDelay
     }
 
     fun draft(): AppSettings = state.settings.copy(
@@ -160,6 +179,12 @@ fun SettingsScreen(
         bypassDomains = bypassDomains.trim(),
         bypassIps = bypassIps.trim(),
         logLevel = logLevel,
+        mux = mux,
+        muxProtocol = muxProtocol,
+        muxMaxStreams = muxStreams.toIntOrNull()?.coerceIn(1, 256) ?: state.settings.muxMaxStreams,
+        muxPadding = muxPadding,
+        fragment = fragment,
+        fragmentFallbackDelay = fragmentDelay.trim().ifBlank { "500ms" },
     )
 
     Column(
@@ -179,6 +204,25 @@ fun SettingsScreen(
                 }
             },
         )
+
+        QCard {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                SectionTitle(
+                    title = "Язык интерфейса",
+                    subtitle = "Русский или английский. Применяется сразу.",
+                )
+                Segmented(
+                    options = listOf(
+                        AppLanguage.Ru to "Русский",
+                        AppLanguage.En to "English",
+                    ),
+                    selected = state.settings.language,
+                    onSelect = { language ->
+                        onSave(state.settings.copy(language = language))
+                    },
+                )
+            }
+        }
 
         QCard {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -232,8 +276,8 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    "Xray и mihomo недоступны в этой сборке: Android-ядро — libbox. " +
-                        "Формат подписки должен быть sing-box JSON.",
+                    "Xray и mihomo как ядра недоступны: Android-ядро — libbox. Профили Clash/YAML, " +
+                        "Xray JSON и списки ссылок импортируются и конвертируются в sing-box.",
                     color = QberDim,
                     fontSize = 9.sp,
                     lineHeight = 13.sp,
@@ -368,6 +412,74 @@ fun SettingsScreen(
                         selected = logLevel,
                         onSelect = { logLevel = it },
                     )
+                }
+            }
+
+            QCard {
+                Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    SectionTitle(
+                        "Mux и фрагментация",
+                        "Мультиплексирование соединений и дробление TLS-рукопожатия",
+                    )
+                    ToggleRow(
+                        title = "Mux",
+                        subtitle = "Несколько потоков через одно соединение. Не применяется к Hysteria2, TUIC и WireGuard.",
+                        checked = mux,
+                        onChange = { mux = it },
+                    )
+                    if (mux) {
+                        Text("Протокол mux", color = QberDim, fontSize = 9.sp)
+                        Segmented(
+                            options = listOf(
+                                "smux" to "smux",
+                                "yamux" to "yamux",
+                                "h2mux" to "h2mux",
+                            ),
+                            selected = muxProtocol,
+                            onSelect = { muxProtocol = it },
+                        )
+                        OutlinedTextField(
+                            value = muxStreams,
+                            onValueChange = { muxStreams = it.filter(Char::isDigit).take(3) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Одновременных потоков (1–256)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                        ToggleRow(
+                            title = "Padding",
+                            subtitle = "Добивать пакеты mux до одинакового размера",
+                            checked = muxPadding,
+                            onChange = { muxPadding = it },
+                        )
+                    }
+                    ToggleRow(
+                        title = "Фрагментация TLS",
+                        subtitle = "Дробить TLS ClientHello, чтобы обойти DPI",
+                        checked = fragment,
+                        onChange = { fragment = it },
+                    )
+                    if (fragment) {
+                        OutlinedTextField(
+                            value = fragmentDelay,
+                            onValueChange = { fragmentDelay = it.take(12) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Fallback delay", fontSize = 10.sp) },
+                            placeholder = { Text("500ms", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                    }
+                    Text(
+                        "Шум (noise) в Android-сборке недоступен: он есть только в Xray-core, " +
+                            "а здесь используется sing-box. Фрагментация TLS решает ту же задачу.",
+                        color = QberDim,
+                        fontSize = 8.5.sp,
+                        lineHeight = 12.sp,
+                    )
+                    SaveButton(onClick = { onSave(draft()) })
                 }
             }
 

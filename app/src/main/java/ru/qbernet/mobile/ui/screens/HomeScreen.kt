@@ -52,7 +52,7 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
+import ru.qbernet.mobile.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -119,6 +119,7 @@ fun HomeScreen(
     val withVpn = rememberVpnPermissionAction(onPrepareVpn)
     val connected = state.vpnStatus == VpnStatus.Connected
     val busy = state.vpnStatus == VpnStatus.Starting
+    val warpActive = state.tunnelKind == ru.qbernet.mobile.data.TunnelKind.Warp
     val selected = state.servers.firstOrNull { it.id == state.selectedServerId }
         ?: state.servers.firstOrNull()
     val subscription = state.subscription
@@ -159,11 +160,11 @@ fun HomeScreen(
             connected = connected,
             busy = busy,
             statusColor = statusColor,
-            selectedName = selected?.name,
-            selectedHost = selected?.host,
-            selectedProtocol = selected?.protocol,
-            selectedNetwork = selected?.network,
-            selectedPing = selected?.pingMs,
+            selectedName = if (warpActive) "Cloudflare WARP" else selected?.name,
+            selectedHost = if (warpActive) state.warp.endpoint else selected?.host,
+            selectedProtocol = if (warpActive) "WIREGUARD" else selected?.protocol,
+            selectedNetwork = if (warpActive) "UDP" else selected?.network,
+            selectedPing = if (warpActive) null else selected?.pingMs,
             sessionMillis = sessionMillis,
             onToggle = { if (connected) onDisconnect() else withVpn(onConnect) },
             onSmartConnect = { withVpn(onSmartConnect) },

@@ -122,6 +122,14 @@ class SessionStore(private val context: Context) {
         ),
         notifications = prefs.getBoolean(KEY_NOTIFICATIONS, true),
         logLevel = enumValue(prefs.getString(KEY_LOG_LEVEL, null), LogLevel.Info),
+        mux = prefs.getBoolean(KEY_MUX, false),
+        muxProtocol = prefs.getString(KEY_MUX_PROTOCOL, "smux") ?: "smux",
+        muxMaxStreams = prefs.getInt(KEY_MUX_STREAMS, 8).coerceIn(1, 256),
+        muxPadding = prefs.getBoolean(KEY_MUX_PADDING, false),
+        fragment = prefs.getBoolean(KEY_FRAGMENT, false),
+        fragmentFallbackDelay = prefs.getString(KEY_FRAGMENT_DELAY, "500ms") ?: "500ms",
+        warpChain = prefs.getBoolean(KEY_WARP_CHAIN, false),
+        language = enumValue(prefs.getString(KEY_LANGUAGE, null), AppLanguage.Ru),
     )
 
     fun saveSettings(settings: AppSettings) {
@@ -146,6 +154,14 @@ class SessionStore(private val context: Context) {
             .putString(KEY_SETTINGS_LEVEL, settings.settingsLevel.name)
             .putBoolean(KEY_NOTIFICATIONS, settings.notifications)
             .putString(KEY_LOG_LEVEL, settings.logLevel.name)
+            .putBoolean(KEY_MUX, settings.mux)
+            .putString(KEY_MUX_PROTOCOL, settings.muxProtocol)
+            .putInt(KEY_MUX_STREAMS, settings.muxMaxStreams.coerceIn(1, 256))
+            .putBoolean(KEY_MUX_PADDING, settings.muxPadding)
+            .putBoolean(KEY_FRAGMENT, settings.fragment)
+            .putString(KEY_FRAGMENT_DELAY, settings.fragmentFallbackDelay)
+            .putBoolean(KEY_WARP_CHAIN, settings.warpChain)
+            .putString(KEY_LANGUAGE, settings.language.name)
             .apply()
     }
 
@@ -242,5 +258,13 @@ class SessionStore(private val context: Context) {
         const val KEY_FAVORITES = "favorites"
         const val KEY_RECENT_SERVERS = "recent_servers"
         const val KEY_SESSIONS = "sessions"
+        const val KEY_MUX = "mux"
+        const val KEY_MUX_PROTOCOL = "mux_protocol"
+        const val KEY_MUX_STREAMS = "mux_streams"
+        const val KEY_MUX_PADDING = "mux_padding"
+        const val KEY_FRAGMENT = "fragment"
+        const val KEY_FRAGMENT_DELAY = "fragment_delay"
+        const val KEY_WARP_CHAIN = "warp_chain"
+        const val KEY_LANGUAGE = "language"
     }
 }
