@@ -114,7 +114,7 @@ fun CommandPaletteScreen(
         PaletteItem("diagnostics", "Страницы", Icons.Rounded.Insights, "Диагностика", "IP, DNS, утечки и пинг") {
             onNavigate("diagnostics")
         },
-        PaletteItem("logs", "Страницы", Icons.Rounded.Terminal, "Логи", "Приложение, VPN и sing-box") {
+        PaletteItem("logs", "Страницы", Icons.Rounded.Terminal, "Логи", "Приложение, VPN и Xray-core") {
             onNavigate("logs")
         },
     )

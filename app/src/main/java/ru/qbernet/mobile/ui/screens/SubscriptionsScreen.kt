@@ -306,7 +306,7 @@ fun SubscriptionsScreen(
                 EmptyState(
                     icon = Icons.Rounded.Layers,
                     title = "Источников пока нет",
-                    subtitle = "Добавьте ссылку или локальный JSON-профиль sing-box.",
+                    subtitle = "Добавьте ссылку или локальный JSON-профиль.",
                 )
             }
         } else {
@@ -344,7 +344,7 @@ fun SubscriptionsScreen(
                 Text(
                     "Поддерживаются sing-box JSON, Clash YAML, Xray JSON и списки ссылок: " +
                         "vless, vmess, trojan, ss, hysteria2, tuic. Формат определяется " +
-                        "автоматически и конвертируется в sing-box.",
+                        "автоматически и конвертируется в конфиг Xray-core.",
                     color = QberDim,
                     fontSize = 9.5.sp,
                     lineHeight = 14.sp,

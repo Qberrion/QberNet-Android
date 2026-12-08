@@ -28,3 +28,7 @@ dist/
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Xray AAR (downloaded by scripts/fetch-libv2ray.ps1)
+app/libs/libv2ray.aar
+app/libs/libv2ray-sources.jar

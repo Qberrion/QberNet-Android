@@ -99,6 +99,12 @@ enum class TunStack(val value: String) {
     Gvisor("gvisor"),
 }
 
+enum class CoreKind {
+    Auto,
+    Xray,
+    SingBox,
+}
+
 enum class RoutingPreset {
     Global,
     RuDirect,
@@ -168,6 +174,10 @@ data class AppSettings(
     val splitApps: Set<String> = emptySet(),
     val pingMethod: PingMethod = PingMethod.Icmp,
     val pingOnLaunch: Boolean = true,
+    val pingUrl: String = "https://cp.cloudflare.com/generate_204",
+    val pingTimeout: Int = 10,
+    val autostart: Boolean = false,
+    val autoUpdate: Boolean = false,
     val tunStack: TunStack = TunStack.Mixed,
     val strictRoute: Boolean = true,
     val dnsLeakProtection: Boolean = true,
@@ -181,10 +191,24 @@ data class AppSettings(
     val muxProtocol: String = "smux",
     val muxMaxStreams: Int = 8,
     val muxPadding: Boolean = false,
+    val muxXudpConcurrency: Int = 8,
+    val muxQuic: String = "reject",
     val fragment: Boolean = false,
+    val fragmentPackets: String = "tlshello",
+    val fragmentSize: String = "100-200",
+    val fragmentInterval: String = "10-20",
+    val fragmentMaxSplit: String = "3-6",
     val fragmentFallbackDelay: String = "500ms",
+    val noise: Boolean = false,
+    val noiseType: String = "rand",
+    val noisePacket: String = "50-150",
+    val noiseDelay: String = "10-50",
+    val dnsStrategy: String = "auto",
+    val routingProfiles: String = "",
+    val routingActive: String = "",
     val warpChain: Boolean = false,
     val language: AppLanguage = AppLanguage.Ru,
+    val core: CoreKind = CoreKind.Auto,
 )
 
 data class NetworkStats(
@@ -279,7 +303,7 @@ data class UiState(
     val notice: String? = null,
     val warp: WarpUi = WarpUi(),
     val tunnelKind: TunnelKind = TunnelKind.Server,
-    val version: String = "0.5.0",
+    val version: String = "0.6.0",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

@@ -171,7 +171,7 @@ fun MoreScreen(
             MoreTile(
                 icon = Icons.Rounded.Terminal,
                 title = "Логи",
-                subtitle = "Приложение, VPN и sing-box",
+                subtitle = "Приложение, VPN и Xray-core",
                 onClick = onOpenLogs,
             )
             MoreTile(
@@ -208,7 +208,7 @@ fun MoreScreen(
                 )
                 KeyValueRow(
                     "Ядро",
-                    "sing-box 1.12.25 · TUN ${state.settings.tunStack.value}",
+                    "Xray-core 26.12 · TUN ${state.settings.tunStack.value}",
                 )
                 KeyValueRow("Сессий в истории", state.sessions.size.toString())
                 TextButton(onClick = onOpenSettings) {

@@ -110,6 +110,11 @@ class SessionStore(private val context: Context) {
         splitApps = prefs.getStringSet(KEY_SPLIT_APPS, emptySet())?.toSet().orEmpty(),
         pingMethod = enumValue(prefs.getString(KEY_PING_METHOD, null), PingMethod.Icmp),
         pingOnLaunch = prefs.getBoolean(KEY_PING_ON_LAUNCH, true),
+        pingUrl = prefs.getString(KEY_PING_URL, "https://cp.cloudflare.com/generate_204")
+            ?: "https://cp.cloudflare.com/generate_204",
+        pingTimeout = prefs.getInt(KEY_PING_TIMEOUT, 10).coerceIn(2, 60),
+        autostart = prefs.getBoolean(KEY_AUTOSTART, false),
+        autoUpdate = prefs.getBoolean(KEY_AUTO_UPDATE, false),
         tunStack = enumValue(prefs.getString(KEY_TUN_STACK, null), TunStack.Mixed),
         strictRoute = prefs.getBoolean(KEY_STRICT_ROUTE, true),
         dnsLeakProtection = prefs.getBoolean(KEY_DNS_LEAK, true),
@@ -126,10 +131,24 @@ class SessionStore(private val context: Context) {
         muxProtocol = prefs.getString(KEY_MUX_PROTOCOL, "smux") ?: "smux",
         muxMaxStreams = prefs.getInt(KEY_MUX_STREAMS, 8).coerceIn(1, 256),
         muxPadding = prefs.getBoolean(KEY_MUX_PADDING, false),
+        muxXudpConcurrency = prefs.getInt(KEY_MUX_XUDP, 8).coerceIn(-1, 1024),
+        muxQuic = prefs.getString(KEY_MUX_QUIC, "reject") ?: "reject",
         fragment = prefs.getBoolean(KEY_FRAGMENT, false),
+        fragmentPackets = prefs.getString(KEY_FRAGMENT_PACKETS, "tlshello") ?: "tlshello",
+        fragmentSize = prefs.getString(KEY_FRAGMENT_SIZE, "100-200") ?: "100-200",
+        fragmentInterval = prefs.getString(KEY_FRAGMENT_INTERVAL, "10-20") ?: "10-20",
+        fragmentMaxSplit = prefs.getString(KEY_FRAGMENT_MAX_SPLIT, "3-6") ?: "3-6",
         fragmentFallbackDelay = prefs.getString(KEY_FRAGMENT_DELAY, "500ms") ?: "500ms",
+        noise = prefs.getBoolean(KEY_NOISE, false),
+        noiseType = prefs.getString(KEY_NOISE_TYPE, "rand") ?: "rand",
+        noisePacket = prefs.getString(KEY_NOISE_PACKET, "50-150") ?: "50-150",
+        noiseDelay = prefs.getString(KEY_NOISE_DELAY, "10-50") ?: "10-50",
+        dnsStrategy = prefs.getString(KEY_DNS_STRATEGY, "auto") ?: "auto",
+        routingProfiles = prefs.getString(KEY_ROUTING_PROFILES, "") ?: "",
+        routingActive = prefs.getString(KEY_ROUTING_ACTIVE, "") ?: "",
         warpChain = prefs.getBoolean(KEY_WARP_CHAIN, false),
         language = enumValue(prefs.getString(KEY_LANGUAGE, null), AppLanguage.Ru),
+        core = enumValue(prefs.getString(KEY_CORE, null), CoreKind.Auto),
     )
 
     fun saveSettings(settings: AppSettings) {
@@ -145,6 +164,10 @@ class SessionStore(private val context: Context) {
             .putStringSet(KEY_SPLIT_APPS, settings.splitApps.toSet())
             .putString(KEY_PING_METHOD, settings.pingMethod.name)
             .putBoolean(KEY_PING_ON_LAUNCH, settings.pingOnLaunch)
+            .putString(KEY_PING_URL, settings.pingUrl.trim())
+            .putInt(KEY_PING_TIMEOUT, settings.pingTimeout.coerceIn(2, 60))
+            .putBoolean(KEY_AUTOSTART, settings.autostart)
+            .putBoolean(KEY_AUTO_UPDATE, settings.autoUpdate)
             .putString(KEY_TUN_STACK, settings.tunStack.name)
             .putBoolean(KEY_STRICT_ROUTE, settings.strictRoute)
             .putBoolean(KEY_DNS_LEAK, settings.dnsLeakProtection)
@@ -158,10 +181,24 @@ class SessionStore(private val context: Context) {
             .putString(KEY_MUX_PROTOCOL, settings.muxProtocol)
             .putInt(KEY_MUX_STREAMS, settings.muxMaxStreams.coerceIn(1, 256))
             .putBoolean(KEY_MUX_PADDING, settings.muxPadding)
+            .putInt(KEY_MUX_XUDP, settings.muxXudpConcurrency.coerceIn(-1, 1024))
+            .putString(KEY_MUX_QUIC, settings.muxQuic)
             .putBoolean(KEY_FRAGMENT, settings.fragment)
+            .putString(KEY_FRAGMENT_PACKETS, settings.fragmentPackets)
+            .putString(KEY_FRAGMENT_SIZE, settings.fragmentSize)
+            .putString(KEY_FRAGMENT_INTERVAL, settings.fragmentInterval)
+            .putString(KEY_FRAGMENT_MAX_SPLIT, settings.fragmentMaxSplit)
             .putString(KEY_FRAGMENT_DELAY, settings.fragmentFallbackDelay)
+            .putBoolean(KEY_NOISE, settings.noise)
+            .putString(KEY_NOISE_TYPE, settings.noiseType)
+            .putString(KEY_NOISE_PACKET, settings.noisePacket)
+            .putString(KEY_NOISE_DELAY, settings.noiseDelay)
+            .putString(KEY_DNS_STRATEGY, settings.dnsStrategy)
+            .putString(KEY_ROUTING_PROFILES, settings.routingProfiles)
+            .putString(KEY_ROUTING_ACTIVE, settings.routingActive)
             .putBoolean(KEY_WARP_CHAIN, settings.warpChain)
             .putString(KEY_LANGUAGE, settings.language.name)
+            .putString(KEY_CORE, settings.core.name)
             .apply()
     }
 
@@ -246,6 +283,10 @@ class SessionStore(private val context: Context) {
         const val KEY_SPLIT_APPS = "split_apps"
         const val KEY_PING_METHOD = "ping_method"
         const val KEY_PING_ON_LAUNCH = "ping_on_launch"
+        const val KEY_PING_URL = "ping_url"
+        const val KEY_PING_TIMEOUT = "ping_timeout"
+        const val KEY_AUTOSTART = "autostart"
+        const val KEY_AUTO_UPDATE = "auto_update"
         const val KEY_TUN_STACK = "tun_stack"
         const val KEY_STRICT_ROUTE = "strict_route"
         const val KEY_DNS_LEAK = "dns_leak"
@@ -262,9 +303,23 @@ class SessionStore(private val context: Context) {
         const val KEY_MUX_PROTOCOL = "mux_protocol"
         const val KEY_MUX_STREAMS = "mux_streams"
         const val KEY_MUX_PADDING = "mux_padding"
+        const val KEY_MUX_XUDP = "mux_xudp"
+        const val KEY_MUX_QUIC = "mux_quic"
         const val KEY_FRAGMENT = "fragment"
+        const val KEY_FRAGMENT_PACKETS = "fragment_packets"
+        const val KEY_FRAGMENT_SIZE = "fragment_size"
+        const val KEY_FRAGMENT_INTERVAL = "fragment_interval"
+        const val KEY_FRAGMENT_MAX_SPLIT = "fragment_max_split"
         const val KEY_FRAGMENT_DELAY = "fragment_delay"
+        const val KEY_NOISE = "noise"
+        const val KEY_NOISE_TYPE = "noise_type"
+        const val KEY_NOISE_PACKET = "noise_packet"
+        const val KEY_NOISE_DELAY = "noise_delay"
+        const val KEY_DNS_STRATEGY = "dns_strategy"
+        const val KEY_ROUTING_PROFILES = "routing_profiles"
+        const val KEY_ROUTING_ACTIVE = "routing_active"
         const val KEY_WARP_CHAIN = "warp_chain"
         const val KEY_LANGUAGE = "language"
+        const val KEY_CORE = "core"
     }
 }

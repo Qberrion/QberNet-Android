@@ -7,29 +7,20 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Log
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
-import io.nekohasekai.libbox.BoxService
-import io.nekohasekai.libbox.InterfaceUpdateListener
-import io.nekohasekai.libbox.Libbox
-import io.nekohasekai.libbox.RoutePrefix
-import io.nekohasekai.libbox.RoutePrefixIterator
-import io.nekohasekai.libbox.StringIterator
-import io.nekohasekai.libbox.TunOptions
 import ru.qbernet.mobile.MainActivity
 import ru.qbernet.mobile.R
 import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.LogStore
 import ru.qbernet.mobile.data.SessionStore
+import ru.qbernet.mobile.widget.QberWidgetState
+import ru.qbernet.mobile.widget.WidgetSnapshot
+import ru.qbernet.mobile.xray.XrayEngine
 import java.io.File
-import java.net.NetworkInterface as JavaNetworkInterface
 
 class QberNetVpnService : VpnService() {
 
@@ -37,26 +28,22 @@ class QberNetVpnService : VpnService() {
         const val ACTION_START = "ru.qbernet.mobile.vpn.START"
         const val ACTION_STOP = "ru.qbernet.mobile.vpn.STOP"
         const val CONFIG_FILE = "vpn-config.json"
-        private const val TAG = "QberNetVpn"
         private const val CHANNEL_ID = "qbernet_vpn"
         private const val NOTIFICATION_ID = 3001
     }
 
-    private var boxService: BoxService? = null
+    private var xrayRunning = false
     private var tunInterface: ParcelFileDescriptor? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var interfaceListener: InterfaceUpdateListener? = null
-    private var underlyingInterface: String? = null
-    private var underlyingIndex: Int = 0
     private var starting = false
     private lateinit var settings: AppSettings
-    lateinit var connectivityManager: ConnectivityManager
-    private val platformInterface by lazy { QberNetPlatformInterface(this) }
+    private var activeServer = "VPN"
+    private var connectedAt = 0L
+    private var statsThread: Thread? = null
 
     override fun onCreate() {
         super.onCreate()
         settings = SessionStore(this).loadSettings()
-        connectivityManager = getSystemService(ConnectivityManager::class.java)
+        activeServer = VpnController.serverName(this)
         createNotificationChannel()
     }
 
@@ -64,7 +51,7 @@ class QberNetVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> stopVpn()
             ACTION_START -> startVpn()
-            else -> if (boxService == null) stopSelf()
+            else -> if (!xrayRunning) stopSelf()
         }
         return START_STICKY
     }
@@ -80,107 +67,79 @@ class QberNetVpnService : VpnService() {
     }
 
     private fun startVpn() {
-        if (boxService != null || starting) return
+        if (xrayRunning || starting) return
         starting = true
         VpnState.starting()
-        captureUnderlyingInterface()
-        startForegroundCompat(buildNotification("Подключение…"))
-        LogStore.add("Запуск VPN")
+        startForegroundCompat(buildNotification("Подключение…", "0 B/s", "00:00"))
+        LogStore.add("Запуск VPN (Xray)")
         Thread({
             try {
                 val configFile = File(filesDir, CONFIG_FILE)
                 if (!configFile.isFile) {
-                    throw IllegalStateException("Конфигурация VPN не найдена")
+                    throw IllegalStateException("Конфигурация Xray не найдена")
                 }
                 val config = configFile.readText()
-                val service = Libbox.newService(config, platformInterface)
-                service.start()
-                boxService = service
+                val descriptor = establishTun()
+                    ?: throw IllegalStateException("Android не выдал разрешение на VPN")
+                val error = XrayEngine.start(this, config, descriptor.fd)
+                if (error != null) {
+                    descriptor.close()
+                    throw IllegalStateException(error)
+                }
+                tunInterface = descriptor
+                xrayRunning = true
+                connectedAt = System.currentTimeMillis()
                 starting = false
                 VpnState.connected()
-                updateNotification("Подключено")
-                LogStore.add("VPN подключён")
+                updateNotification("Подключено", "0 B/s", "00:00")
+                startStatsUpdates()
+                QberWidgetState.publish(
+                    this,
+                    WidgetSnapshot(
+                        connected = true,
+                        server = activeServer,
+                        speed = "0 B/s",
+                        time = "00:00",
+                    ),
+                )
+                LogStore.add("VPN подключён (Xray)")
             } catch (error: Exception) {
                 starting = false
                 val message = error.message ?: error.toString()
-                LogStore.add("Ошибка VPN: $message")
+                LogStore.add("Ошибка Xray VPN: $message")
                 VpnState.failed(message)
                 stopVpn()
             }
-        }, "qbernet-vpn-start").start()
+        }, "qbernet-xray-start").start()
     }
 
-    private fun stopVpn() {
-        starting = false
-        runCatching { boxService?.close() }
-        boxService = null
-        runCatching { tunInterface?.close() }
-        tunInterface = null
-        closeDefaultInterfaceMonitor()
-        runCatching {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        }
-        VpnState.stopped()
-        stopSelf()
-    }
-
-    fun establishTun(options: TunOptions): Int {
+    private fun establishTun(): ParcelFileDescriptor? {
         val builder = Builder()
-            .setSession("QberNet")
-            .setMtu(options.mtu.takeIf { it in 1200..9000 } ?: settings.mtu)
+            .setSession("QberNet Xray")
+            .setMtu(settings.mtu.takeIf { it in 1200..9000 } ?: 9000)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
         if (settings.allowLan) {
             builder.allowBypass()
         }
-
-        val inet4 = options.inet4Address.safeList()
-        val inet6 = if (settings.ipv6) options.inet6Address.safeList() else emptyList()
-        inet4.forEach { prefix -> builder.addAddress(prefix.address(), prefix.prefix()) }
-        inet6.forEach { prefix -> builder.addAddress(prefix.address(), prefix.prefix()) }
-
-        if (options.autoRoute) {
-            val routes4 = (
-                options.inet4RouteAddress.safeList() +
-                    options.inet4RouteRange.safeList()
-                ).distinctBy { "${it.address()}/${it.prefix()}" }
-            routes4.forEach { builder.addRoute(it.address(), it.prefix()) }
-            if (routes4.none { it.prefix() == 0 }) {
-                builder.addRoute("0.0.0.0", 0)
-            }
-
-            if (settings.ipv6) {
-                val routes6 = (
-                    options.inet6RouteAddress.safeList() +
-                        options.inet6RouteRange.safeList()
-                    ).distinctBy { "${it.address()}/${it.prefix()}" }
-                routes6.forEach { builder.addRoute(it.address(), it.prefix()) }
-                if (routes6.none { it.prefix() == 0 }) {
-                    runCatching { builder.addRoute("::", 0) }
-                }
-            }
-
-            val dns = options.dnsServerAddress?.value
-            if (!dns.isNullOrBlank()) {
-                runCatching { builder.addDnsServer(dns) }
-            }
+        builder.addAddress("172.19.0.1", 30)
+        builder.addRoute("0.0.0.0", 0)
+        builder.addDnsServer("1.1.1.1")
+        if (settings.ipv6) {
+            builder.addAddress("fdfe:dcba:9876::1", 126)
+            runCatching { builder.addRoute("::", 0) }
         }
-
         val split = SplitTunnel.resolve(
             mode = settings.splitMode,
             selected = settings.splitApps,
             selfPackage = packageName,
-            includeExtra = options.includePackage.safeList(),
-            excludeExtra = options.excludePackage.safeList(),
         )
         split.allowed.forEach { app ->
             runCatching { builder.addAllowedApplication(app) }
-                .onFailure { Log.w(TAG, "addAllowedApplication $app", it) }
         }
         split.disallowed.forEach { app ->
             runCatching { builder.addDisallowedApplication(app) }
-                .onFailure { Log.w(TAG, "addDisallowedApplication $app", it) }
         }
         if (split.allowed.isNotEmpty() || split.disallowed.isNotEmpty()) {
             LogStore.add(
@@ -188,123 +147,48 @@ class QberNetVpnService : VpnService() {
                     "allowed=${split.allowed.size}, disallowed=${split.disallowed.size}",
             )
         }
-
         val pfd = builder.establish()
-            ?: error("Android не выдал разрешение на VPN")
+        if (pfd != null) {
+            LogStore.add("TUN создан: ${settings.mtu} MTU")
+        }
+        return pfd
+    }
+
+    private fun stopVpn() {
+        starting = false
+        stopStatsUpdates()
+        runCatching { XrayEngine.stop() }
+        xrayRunning = false
+        connectedAt = 0L
         runCatching { tunInterface?.close() }
-        tunInterface = pfd
-        LogStore.add("TUN создан: ${options.mtu} MTU")
-        return pfd.fd
-    }
-
-    fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        closeDefaultInterfaceMonitor()
-        interfaceListener = listener
-        reportUnderlyingInterface()
-
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = notifyDefault(network)
-
-            override fun onLinkPropertiesChanged(
-                network: Network,
-                linkProperties: android.net.LinkProperties,
-            ) {
-                notifyDefault(network)
-            }
-
-            override fun onCapabilitiesChanged(
-                network: Network,
-                networkCapabilities: NetworkCapabilities,
-            ) {
-                notifyDefault(network)
-            }
-
-            override fun onLost(network: Network) {
-                reportUnderlyingInterface()
-            }
-        }
-        runCatching {
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
-            connectivityManager.registerNetworkCallback(request, callback)
-            networkCallback = callback
-            captureUnderlyingInterface()
-            reportUnderlyingInterface()
-        }.onFailure {
-            Log.w(TAG, "underlying network callback", it)
-            runCatching {
-                connectivityManager.registerDefaultNetworkCallback(callback)
-                networkCallback = callback
-                captureUnderlyingInterface()
-                reportUnderlyingInterface()
-            }
-        }
-    }
-
-    private fun captureUnderlyingInterface() {
-        val network = connectivityManager.activeNetwork ?: return
-        val capabilities = connectivityManager.getNetworkCapabilities(network)
-        if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
-        val name = connectivityManager.getLinkProperties(network)?.interfaceName ?: return
-        if (name.isBlank() || name.startsWith("tun")) return
-        underlyingInterface = name
-        underlyingIndex = runCatching {
-            JavaNetworkInterface.getByName(name)?.index ?: 0
-        }.getOrDefault(0)
-        LogStore.add("Сетевой интерфейс: $name #$underlyingIndex")
-    }
-
-    private fun reportUnderlyingInterface() {
-        val listener = interfaceListener ?: return
-        val name = underlyingInterface ?: return
-        if (name.isBlank() || name.startsWith("tun")) return
-        LogStore.add("Default interface -> $name #$underlyingIndex")
-        listener.updateDefaultInterface(name, underlyingIndex, false, false)
-    }
-
-    private fun notifyDefault(network: Network) {
-        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-        val properties = connectivityManager.getLinkProperties(network) ?: return
-        val name = properties.interfaceName ?: return
-        if (name.isBlank() || name.startsWith("tun")) return
-        underlyingInterface = name
-        underlyingIndex = runCatching {
-            JavaNetworkInterface.getByName(name)?.index ?: 0
-        }.getOrDefault(0)
-        val expensive = !capabilities.hasCapability(
-            NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+        tunInterface = null
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        QberWidgetState.publish(
+            this,
+            WidgetSnapshot(connected = false, server = activeServer),
         )
-        interfaceListener?.updateDefaultInterface(name, underlyingIndex, expensive, false)
-    }
-
-    fun closeDefaultInterfaceMonitor() {
-        interfaceListener = null
-        networkCallback?.let { callback ->
-            runCatching { connectivityManager.unregisterNetworkCallback(callback) }
-        }
-        networkCallback = null
+        VpnState.stopped()
+        stopSelf()
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.vpn_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = getString(R.string.vpn_channel_description)
-                setShowBadge(false)
-            }
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(channel)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.vpn_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.vpn_channel_description)
+            setShowBadge(false)
         }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(
+        status: String,
+        speed: String,
+        time: String,
+    ): Notification {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -314,10 +198,31 @@ class QberNetVpnService : VpnService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val stop = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, QberNetVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val views = RemoteViews(packageName, R.layout.notification_vpn).apply {
+            setTextViewText(R.id.notif_title, getString(R.string.vpn_notification_title))
+            setTextViewText(R.id.notif_status, status)
+            setTextViewText(R.id.notif_server, activeServer)
+            setTextViewText(R.id.notif_speed, speed)
+            setTextViewText(R.id.notif_time, time)
+            setTextColor(
+                R.id.notif_status,
+                if (xrayRunning) 0xFF4ADE80.toInt() else 0xFFFBBF24.toInt(),
+            )
+            setOnClickPendingIntent(R.id.notif_disconnect, stop)
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_qbernet)
             .setContentTitle(getString(R.string.vpn_notification_title))
-            .setContentText(text)
+            .setContentText(status)
+            .setCustomContentView(views)
+            .setCustomBigContentView(views)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pending)
@@ -325,10 +230,74 @@ class QberNetVpnService : VpnService() {
             .build()
     }
 
-    private fun updateNotification(text: String) {
+    private fun updateNotification(status: String, speed: String, time: String) {
         runCatching {
             getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, buildNotification(text))
+                .notify(NOTIFICATION_ID, buildNotification(status, speed, time))
+        }
+    }
+
+    private fun startStatsUpdates() {
+        stopStatsUpdates()
+        if (!settings.notifications) {
+            updateNotification("Подключено", "—", "—")
+            return
+        }
+        val started = connectedAt
+        statsThread = Thread({
+            var tick = 0
+            while (xrayRunning) {
+                val (up, down) = XrayEngine.stats()
+                val bytesPerSecond = (up + down) / 2
+                val seconds = ((System.currentTimeMillis() - started) / 1000L)
+                    .coerceAtLeast(0L)
+                val speed = formatSpeed(bytesPerSecond)
+                val time = formatDuration(seconds)
+                updateNotification("Подключено", speed, time)
+                if (tick % 5 == 0) {
+                    QberWidgetState.publish(
+                        this,
+                        WidgetSnapshot(
+                            connected = true,
+                            server = activeServer,
+                            speed = speed,
+                            time = time,
+                        ),
+                    )
+                }
+                tick++
+                runCatching { Thread.sleep(2000) }
+            }
+        }, "qbernet-notification-stats").apply { start() }
+    }
+
+    private fun stopStatsUpdates() {
+        statsThread?.interrupt()
+        statsThread = null
+    }
+
+    private fun formatSpeed(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B/s"
+        bytes < 1024 * 1024 -> String.format(
+            java.util.Locale.US,
+            "%.1f KB/s",
+            bytes / 1024.0,
+        )
+        else -> String.format(
+            java.util.Locale.US,
+            "%.2f MB/s",
+            bytes / (1024.0 * 1024.0),
+        )
+    }
+
+    private fun formatDuration(seconds: Long): String {
+        val hours = seconds / 3600
+        val minutes = (seconds % 3600) / 60
+        val secs = seconds % 60
+        return if (hours > 0) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, secs)
+        } else {
+            String.format(java.util.Locale.US, "%02d:%02d", minutes, secs)
         }
     }
 
@@ -342,25 +311,5 @@ class QberNetVpnService : VpnService() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-    }
-
-    private fun RoutePrefixIterator?.safeList(): List<RoutePrefix> {
-        if (this == null) return emptyList()
-        val result = mutableListOf<RoutePrefix>()
-        while (runCatching { hasNext() }.getOrDefault(false)) {
-            val next = runCatching { next() }.getOrNull() ?: break
-            result.add(next)
-        }
-        return result
-    }
-
-    private fun StringIterator?.safeList(): List<String> {
-        if (this == null) return emptyList()
-        val result = mutableListOf<String>()
-        while (runCatching { hasNext() }.getOrDefault(false)) {
-            val next = runCatching { next() }.getOrNull() ?: break
-            result.add(next)
-        }
-        return result
     }
 }

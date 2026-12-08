@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
@@ -82,6 +83,8 @@ import ru.qbernet.mobile.ui.theme.QberSecondary
 import ru.qbernet.mobile.ui.theme.QberSurfaceHigh
 import ru.qbernet.mobile.ui.theme.QberText
 import ru.qbernet.mobile.vpn.VpnStatus
+import ru.qbernet.mobile.xray.HappRouting
+import ru.qbernet.mobile.xray.RoutingProfile
 
 private val dnsPresets = listOf(
     "Cloudflare" to "https://1.1.1.1/dns-query",
@@ -121,6 +124,24 @@ fun SettingsScreen(
     var muxPadding by rememberSaveable { mutableStateOf(state.settings.muxPadding) }
     var fragment by rememberSaveable { mutableStateOf(state.settings.fragment) }
     var fragmentDelay by rememberSaveable { mutableStateOf(state.settings.fragmentFallbackDelay) }
+    var fragmentPackets by rememberSaveable { mutableStateOf(state.settings.fragmentPackets) }
+    var fragmentSize by rememberSaveable { mutableStateOf(state.settings.fragmentSize) }
+    var fragmentInterval by rememberSaveable { mutableStateOf(state.settings.fragmentInterval) }
+    var fragmentMaxSplit by rememberSaveable { mutableStateOf(state.settings.fragmentMaxSplit) }
+    var noise by rememberSaveable { mutableStateOf(state.settings.noise) }
+    var noiseType by rememberSaveable { mutableStateOf(state.settings.noiseType) }
+    var noisePacket by rememberSaveable { mutableStateOf(state.settings.noisePacket) }
+    var noiseDelay by rememberSaveable { mutableStateOf(state.settings.noiseDelay) }
+    var muxXudp by rememberSaveable { mutableStateOf(state.settings.muxXudpConcurrency.toString()) }
+    var muxQuic by rememberSaveable { mutableStateOf(state.settings.muxQuic) }
+    var pingUrl by rememberSaveable { mutableStateOf(state.settings.pingUrl) }
+    var pingTimeout by rememberSaveable { mutableStateOf(state.settings.pingTimeout.toString()) }
+    var autoUpdate by rememberSaveable { mutableStateOf(state.settings.autoUpdate) }
+    var autostart by rememberSaveable { mutableStateOf(state.settings.autostart) }
+    var notifications by rememberSaveable { mutableStateOf(state.settings.notifications) }
+    var dnsStrategy by rememberSaveable { mutableStateOf(state.settings.dnsStrategy) }
+    var routingImport by rememberSaveable { mutableStateOf("") }
+    var routingError by rememberSaveable { mutableStateOf<String?>(null) }
     var resetArmed by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(
@@ -143,6 +164,22 @@ fun SettingsScreen(
         state.settings.muxPadding,
         state.settings.fragment,
         state.settings.fragmentFallbackDelay,
+        state.settings.fragmentPackets,
+        state.settings.fragmentSize,
+        state.settings.fragmentInterval,
+        state.settings.fragmentMaxSplit,
+        state.settings.noise,
+        state.settings.noiseType,
+        state.settings.noisePacket,
+        state.settings.noiseDelay,
+        state.settings.muxXudpConcurrency,
+        state.settings.muxQuic,
+        state.settings.pingUrl,
+        state.settings.pingTimeout,
+        state.settings.autoUpdate,
+        state.settings.autostart,
+        state.settings.notifications,
+        state.settings.dnsStrategy,
     ) {
         mtu = state.settings.mtu.toString()
         dns = state.settings.dns
@@ -163,6 +200,22 @@ fun SettingsScreen(
         muxPadding = state.settings.muxPadding
         fragment = state.settings.fragment
         fragmentDelay = state.settings.fragmentFallbackDelay
+        fragmentPackets = state.settings.fragmentPackets
+        fragmentSize = state.settings.fragmentSize
+        fragmentInterval = state.settings.fragmentInterval
+        fragmentMaxSplit = state.settings.fragmentMaxSplit
+        noise = state.settings.noise
+        noiseType = state.settings.noiseType
+        noisePacket = state.settings.noisePacket
+        noiseDelay = state.settings.noiseDelay
+        muxXudp = state.settings.muxXudpConcurrency.toString()
+        muxQuic = state.settings.muxQuic
+        pingUrl = state.settings.pingUrl
+        pingTimeout = state.settings.pingTimeout.toString()
+        autoUpdate = state.settings.autoUpdate
+        autostart = state.settings.autostart
+        notifications = state.settings.notifications
+        dnsStrategy = state.settings.dnsStrategy
     }
 
     fun draft(): AppSettings = state.settings.copy(
@@ -183,8 +236,25 @@ fun SettingsScreen(
         muxProtocol = muxProtocol,
         muxMaxStreams = muxStreams.toIntOrNull()?.coerceIn(1, 256) ?: state.settings.muxMaxStreams,
         muxPadding = muxPadding,
+        muxXudpConcurrency = muxXudp.toIntOrNull()?.coerceIn(-1, 1024)
+            ?: state.settings.muxXudpConcurrency,
+        muxQuic = muxQuic,
         fragment = fragment,
+        fragmentPackets = fragmentPackets.trim().ifBlank { "tlshello" },
+        fragmentSize = fragmentSize.trim().ifBlank { "100-200" },
+        fragmentInterval = fragmentInterval.trim().ifBlank { "10-20" },
+        fragmentMaxSplit = fragmentMaxSplit.trim().ifBlank { "3-6" },
         fragmentFallbackDelay = fragmentDelay.trim().ifBlank { "500ms" },
+        noise = noise,
+        noiseType = noiseType,
+        noisePacket = noisePacket.trim().ifBlank { "50-150" },
+        noiseDelay = noiseDelay.trim().ifBlank { "10-50" },
+        pingUrl = pingUrl.trim().ifBlank { "https://cp.cloudflare.com/generate_204" },
+        pingTimeout = pingTimeout.toIntOrNull()?.coerceIn(2, 60) ?: state.settings.pingTimeout,
+        autoUpdate = autoUpdate,
+        autostart = autostart,
+        notifications = notifications,
+        dnsStrategy = dnsStrategy,
     )
 
     Column(
@@ -255,7 +325,10 @@ fun SettingsScreen(
 
         QCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionTitle("Движок туннеля", "В Android используется sing-box через libbox")
+                SectionTitle(
+                    "Движок туннеля",
+                    "Единый Xray-core: VLESS, VMess, Trojan, Hysteria2, Shadowsocks, WireGuard",
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
@@ -267,20 +340,19 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("sing-box 1.12.25", color = QberText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Xray-core 26.12", color = QberText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "VLESS · VMess · Trojan · Hysteria2 · TUIC · Shadowsocks",
+                            "VLESS · VMess · Trojan · Hysteria2 · Shadowsocks · WireGuard",
                             color = QberDim,
                             fontSize = 8.5.sp,
                         )
                     }
                 }
                 Text(
-                    "Xray и mihomo как ядра недоступны: Android-ядро — libbox. Профили Clash/YAML, " +
-                        "Xray JSON и списки ссылок импортируются и конвертируются в sing-box.",
+                    "Единый движок Xray-core. TUIC пока не поддерживается; WARP — через WireGuard outbound.",
                     color = QberDim,
-                    fontSize = 9.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 8.5.sp,
+                    lineHeight = 12.sp,
                 )
             }
         }
@@ -363,11 +435,30 @@ fun SettingsScreen(
                     when (pingMethod) {
                         PingMethod.Icmp -> "Системный ICMP ping. Быстро и без VPN."
                         PingMethod.Tcp -> "TCP-подключение до host:port. Работает без VPN."
-                        PingMethod.Proxy -> "Временное ядро sing-box поднимает каждый сервер и проверяет его через SOCKS5. Медленнее, но показывает реальную доступность через прокси."
+                        PingMethod.Proxy -> "Каждый сервер проверяется через временное Xray-ядро. Показывает реальную доступность через прокси."
                     },
                     color = QberDim,
                     fontSize = 8.5.sp,
                     lineHeight = 12.sp,
+                )
+                OutlinedTextField(
+                    value = pingUrl,
+                    onValueChange = { pingUrl = it.take(160) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("URL проверки (2xx/204)", fontSize = 10.sp) },
+                    placeholder = { Text("https://cp.cloudflare.com/generate_204", fontSize = 10.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = settingsFieldColors(),
+                )
+                OutlinedTextField(
+                    value = pingTimeout,
+                    onValueChange = { pingTimeout = it.filter(Char::isDigit).take(2) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Таймаут, сек (2–60)", fontSize = 10.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = settingsFieldColors(),
                 )
                 ToggleRow(
                     title = "Пинг при запуске",
@@ -412,6 +503,22 @@ fun SettingsScreen(
                         selected = logLevel,
                         onSelect = { logLevel = it },
                     )
+                    Text("DNS strategy", color = QberDim, fontSize = 9.sp)
+                    val dnsStrategyUi = when (dnsStrategy) {
+                        "ipv4", "prefer_ipv4", "ipv4_only" -> "ipv4"
+                        "ipv6", "prefer_ipv6", "ipv6_only" -> "ipv6"
+                        else -> "auto"
+                    }
+                    Segmented(
+                        options = listOf(
+                            "auto" to "auto",
+                            "ipv4" to "IPv4",
+                            "ipv6" to "IPv6",
+                        ),
+                        selected = dnsStrategyUi,
+                        onSelect = { dnsStrategy = it },
+                    )
+                    SaveButton(onClick = { onSave(draft()) })
                 }
             }
 
@@ -428,16 +535,6 @@ fun SettingsScreen(
                         onChange = { mux = it },
                     )
                     if (mux) {
-                        Text("Протокол mux", color = QberDim, fontSize = 9.sp)
-                        Segmented(
-                            options = listOf(
-                                "smux" to "smux",
-                                "yamux" to "yamux",
-                                "h2mux" to "h2mux",
-                            ),
-                            selected = muxProtocol,
-                            onSelect = { muxProtocol = it },
-                        )
                         OutlinedTextField(
                             value = muxStreams,
                             onValueChange = { muxStreams = it.filter(Char::isDigit).take(3) },
@@ -447,11 +544,29 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                             colors = settingsFieldColors(),
                         )
-                        ToggleRow(
-                            title = "Padding",
-                            subtitle = "Добивать пакеты mux до одинакового размера",
-                            checked = muxPadding,
-                            onChange = { muxPadding = it },
+                        OutlinedTextField(
+                            value = muxXudp,
+                            onValueChange = { muxXudp = it.filter { ch -> ch.isDigit() || ch == '-' }.take(5) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("XUDP-соединений (-1 выкл, 0 без лимита)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                        Text("QUIC / UDP 443", color = QberDim, fontSize = 9.sp)
+                        Segmented(
+                            options = listOf(
+                                "reject" to "reject",
+                                "allow" to "allow",
+                                "skip" to "skip",
+                            ),
+                            selected = muxQuic,
+                            onSelect = { muxQuic = it },
+                        )
+                        Text(
+                            "Xray использует smux; padding и выбор протокола mux недоступны.",
+                            color = QberDim,
+                            fontSize = 8.5.sp,
                         )
                     }
                     ToggleRow(
@@ -462,30 +577,88 @@ fun SettingsScreen(
                     )
                     if (fragment) {
                         OutlinedTextField(
-                            value = fragmentDelay,
-                            onValueChange = { fragmentDelay = it.take(12) },
+                            value = fragmentPackets,
+                            onValueChange = { fragmentPackets = it.take(32) },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Fallback delay", fontSize = 10.sp) },
-                            placeholder = { Text("500ms", fontSize = 10.sp) },
+                            label = { Text("Packets (tlshello или 1-3)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                        OutlinedTextField(
+                            value = fragmentSize,
+                            onValueChange = { fragmentSize = it.take(24) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Length (100-200)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                        OutlinedTextField(
+                            value = fragmentInterval,
+                            onValueChange = { fragmentInterval = it.take(24) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Interval, мс (10-20)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                        OutlinedTextField(
+                            value = fragmentMaxSplit,
+                            onValueChange = { fragmentMaxSplit = it.take(24) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Max split (3-6)", fontSize = 10.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             colors = settingsFieldColors(),
                         )
                     }
-                    Text(
-                        "Шум (noise) в Android-сборке недоступен: он есть только в Xray-core, " +
-                            "а здесь используется sing-box. Фрагментация TLS решает ту же задачу.",
-                        color = QberDim,
-                        fontSize = 8.5.sp,
-                        lineHeight = 12.sp,
+                    ToggleRow(
+                        title = "Шум UDP",
+                        subtitle = "Случайные UDP-пакеты перед реальным трафиком",
+                        checked = noise,
+                        onChange = { noise = it },
                     )
+                    if (noise) {
+                        Text("Тип шума", color = QberDim, fontSize = 9.sp)
+                        Segmented(
+                            options = listOf(
+                                "rand" to "rand",
+                                "str" to "str",
+                                "hex" to "hex",
+                                "base64" to "base64",
+                            ),
+                            selected = noiseType,
+                            onSelect = { noiseType = it },
+                        )
+                        OutlinedTextField(
+                            value = noisePacket,
+                            onValueChange = { noisePacket = it.take(64) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Пакет / размер (rand: 50-150)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                        OutlinedTextField(
+                            value = noiseDelay,
+                            onValueChange = { noiseDelay = it.take(24) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Задержка, мс (10-50)", fontSize = 10.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = settingsFieldColors(),
+                        )
+                    }
                     SaveButton(onClick = { onSave(draft()) })
                 }
             }
 
             QCard {
                 Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    SectionTitle("Маршрутизация", "Пресеты Happ-подобной маршрутизации")
+                    val routingProfiles = HappRouting.parseProfiles(state.settings.routingProfiles)
+                    val activeRouting = HappRouting.parseStored(state.settings.routingActive)
+                    SectionTitle("Маршрутизация", "Пресеты и Happ-профили маршрутизации")
                     Segmented(
                         options = listOf(
                             RoutingPreset.Global to "Весь трафик через VPN",
@@ -531,6 +704,147 @@ fun SettingsScreen(
                         fontSize = 8.5.sp,
                         lineHeight = 12.sp,
                     )
+
+                    Text("Happ-профиль", color = QberDim, fontSize = 9.sp)
+                    if (activeRouting != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(QberSurfaceHigh.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    activeRouting.name,
+                                    color = QberText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "${activeRouting.source} · ${activeRouting.rules.size} правил · " +
+                                        activeRouting.domainStrategy,
+                                    color = QberDim,
+                                    fontSize = 8.5.sp,
+                                )
+                            }
+                            StatusPill("активен", QberGreen)
+                        }
+                        TextButton(
+                            onClick = {
+                                onSave(draft().copy(routingActive = ""))
+                            },
+                        ) {
+                            Text("Отключить Happ-профиль", color = QberDim, fontSize = 10.sp)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = routingImport,
+                        onValueChange = {
+                            routingImport = it
+                            routingError = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("happ://routing/... или Xray routing JSON", fontSize = 10.sp) },
+                        placeholder = { Text("happ://routing/add/...", fontSize = 10.sp) },
+                        minLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = settingsFieldColors(),
+                    )
+                    if (routingError != null) {
+                        Text(routingError!!, color = QberRed, fontSize = 8.5.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                val parsed = HappRouting.parse(routingImport)
+                                if (parsed == null) {
+                                    routingError = "Не удалось распознать профиль"
+                                } else {
+                                    routingError = null
+                                    val updated = routingProfiles
+                                        .filterNot { it.name == parsed.name } + parsed
+                                    routingImport = ""
+                                    onSave(
+                                        draft().copy(
+                                            routingProfiles = HappRouting.encodeProfiles(updated),
+                                            routingActive = HappRouting.toJson(parsed).toString(),
+                                        ),
+                                    )
+                                }
+                            },
+                        ) {
+                            Text("Импортировать", fontSize = 10.sp)
+                        }
+                        if (routingImport.isNotBlank()) {
+                            TextButton(onClick = { routingImport = "" }) {
+                                Text("Очистить", color = QberDim, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    routingProfiles.forEach { profile: RoutingProfile ->
+                        val isActive = activeRouting?.name == profile.name
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    profile.name,
+                                    color = if (isActive) QberGreen else QberText,
+                                    fontSize = 10.5.sp,
+                                )
+                                Text(
+                                    "${profile.source} · ${profile.rules.size} правил",
+                                    color = QberDim,
+                                    fontSize = 8.5.sp,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    onSave(
+                                        draft().copy(
+                                            routingActive = if (isActive) {
+                                                ""
+                                            } else {
+                                                HappRouting.toJson(profile).toString()
+                                            },
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    if (isActive) "Выкл" else "Включить",
+                                    fontSize = 9.5.sp,
+                                    color = if (isActive) QberDim else QberSecondary,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val updated = routingProfiles.filterNot {
+                                        it.name == profile.name
+                                    }
+                                    onSave(
+                                        draft().copy(
+                                            routingProfiles = HappRouting.encodeProfiles(updated),
+                                            routingActive = if (isActive) {
+                                                ""
+                                            } else {
+                                                state.settings.routingActive
+                                            },
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Удалить профиль",
+                                    tint = QberDim,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                     SaveButton(onClick = { onSave(draft()) })
                 }
             }
@@ -573,7 +887,26 @@ fun SettingsScreen(
 
         QCard {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                SectionTitle("Сервис", "Обновления, поиск и сброс")
+                SectionTitle("Сервис", "Обновления, автозапуск и уведомления")
+                ToggleRow(
+                    title = "Автозапуск",
+                    subtitle = "Запускать при загрузке телефона (нужно автоподключение)",
+                    checked = autostart,
+                    onChange = { autostart = it },
+                )
+                ToggleRow(
+                    title = "Автообновление",
+                    subtitle = "Проверять новые версии при запуске приложения",
+                    checked = autoUpdate,
+                    onChange = { autoUpdate = it },
+                )
+                ToggleRow(
+                    title = "Живая статистика в уведомлении",
+                    subtitle = "Показывать скорость и таймер в шторке",
+                    checked = notifications,
+                    onChange = { notifications = it },
+                )
+                SaveButton(onClick = { onSave(draft()) })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onCheckUpdates) {
                         Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(15.dp))
@@ -626,7 +959,7 @@ fun SettingsScreen(
                 KeyValueRow("Email", state.email.ifBlank { "—" })
                 KeyValueRow("Сервер API", state.settings.serverUrl)
                 KeyValueRow("Версия", state.version)
-                KeyValueRow("Платформа", "Android · sing-box")
+                KeyValueRow("Платформа", "Android · Xray-core")
                 KeyValueRow(
                     "HWID",
                     state.hwid.take(8).ifBlank { "—" } + "…",

@@ -199,7 +199,7 @@ fun HomeScreen(
         )
 
         Text(
-            text = "QberNet Android · отдельные обновления · sing-box 1.12",
+            text = "QberNet Android · отдельные обновления · Xray-core",
             color = QberDim,
             fontSize = 9.sp,
             modifier = Modifier
@@ -460,7 +460,7 @@ private fun ConnectionCard(
                 )
                 MetaChip(
                     icon = Icons.Rounded.Memory,
-                    text = "sing-box",
+                    text = "xray",
                     color = QberSecondary,
                 )
                 MetaChip(
@@ -898,7 +898,7 @@ private fun QuickActions(
             QuickAction(
                 icon = Icons.Rounded.Terminal,
                 title = "Логи",
-                subtitle = "sing-box",
+                subtitle = "xray",
                 modifier = Modifier.weight(1f),
                 onClick = onOpenLogs,
             )

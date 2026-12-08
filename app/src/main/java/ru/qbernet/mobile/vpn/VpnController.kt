@@ -6,13 +6,23 @@ import android.net.VpnService
 import androidx.core.content.ContextCompat
 import java.io.File
 
+enum class VpnEngine {
+    SingBox,
+    Xray,
+}
+
 object VpnController {
 
     fun prepare(context: Context): Intent? = VpnService.prepare(context)
 
     fun hasPermission(context: Context): Boolean = VpnService.prepare(context) == null
 
-    fun writeConfig(context: Context, config: String) {
+    fun writeConfig(
+        context: Context,
+        config: String,
+        engine: VpnEngine = VpnEngine.SingBox,
+        serverName: String = "",
+    ) {
         val target = File(context.filesDir, QberNetVpnService.CONFIG_FILE)
         val temp = File(context.filesDir, "${QberNetVpnService.CONFIG_FILE}.tmp")
         temp.writeText(config)
@@ -21,7 +31,27 @@ object VpnController {
             target.writeText(config)
             temp.delete()
         }
+        context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ENGINE, engine.name)
+            .putString(KEY_SERVER_NAME, serverName)
+            .apply()
     }
+
+    fun serverName(context: Context): String =
+        context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SERVER_NAME, "VPN")
+            .orEmpty()
+            .ifBlank { "VPN" }
+
+    fun engine(context: Context): VpnEngine =
+        runCatching {
+            VpnEngine.valueOf(
+                context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_ENGINE, VpnEngine.SingBox.name)
+                    ?: VpnEngine.SingBox.name,
+            )
+        }.getOrDefault(VpnEngine.SingBox)
 
     fun hasConfig(context: Context): Boolean =
         File(context.filesDir, QberNetVpnService.CONFIG_FILE).isFile
@@ -37,4 +67,8 @@ object VpnController {
             .setAction(QberNetVpnService.ACTION_STOP)
         runCatching { context.startService(intent) }
     }
+
+    private const val ENGINE_PREFS = "qbernet_vpn_engine"
+    private const val KEY_ENGINE = "engine"
+    private const val KEY_SERVER_NAME = "server_name"
 }

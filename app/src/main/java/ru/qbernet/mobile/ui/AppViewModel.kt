@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -52,16 +54,18 @@ import ru.qbernet.mobile.data.SubscriptionStore
 import ru.qbernet.mobile.data.TunnelKind
 import ru.qbernet.mobile.data.UiState
 import ru.qbernet.mobile.data.WarpClient
-import ru.qbernet.mobile.data.WarpConfig
 import ru.qbernet.mobile.data.WarpProfile
 import ru.qbernet.mobile.data.WarpStore
 import ru.qbernet.mobile.data.WarpUi
 import ru.qbernet.mobile.i18n.Translator
 import ru.qbernet.mobile.vpn.PingUtil
-import ru.qbernet.mobile.vpn.ProxyPinger
 import ru.qbernet.mobile.vpn.VpnController
+import ru.qbernet.mobile.vpn.VpnEngine
 import ru.qbernet.mobile.vpn.VpnState
 import ru.qbernet.mobile.vpn.VpnStatus
+import ru.qbernet.mobile.xray.SingBoxToXray
+import ru.qbernet.mobile.xray.XrayConfigBuilder
+import ru.qbernet.mobile.xray.XrayEngine
 import java.util.UUID
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -71,7 +75,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val cache = SubscriptionCache(application)
     private val subscriptions = SubscriptionStore(application)
     private val diagnosticsClient = DiagnosticsClient(application)
-    private val proxyPinger by lazy { ProxyPinger(application) }
     private val warpStore = WarpStore(application)
     private val warpClient = WarpClient()
 
@@ -110,6 +113,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(warp = warpUi(warpProfile)) }
         if (warpProfile == null && session.hasSession) {
             bootstrapWarp()
+        }
+        if (settings.autoUpdate) {
+            checkForUpdates(silent = true)
         }
     }
 
@@ -201,6 +207,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectWarp() {
+        restartJob?.cancel()
         val profile = warpProfile
         if (profile == null) {
             _state.update { it.copy(notice = "Сначала зарегистрируйте WARP") }
@@ -222,10 +229,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { profile.copy(endpoint = it) }
                 ?: profile
-            val chain = if (settings.warpChain) selectedOutbound() else null
+            val chain = if (settings.warpChain) {
+                selectedOutbound()?.let { SingBoxToXray.convert(it, settings) }
+            } else {
+                null
+            }
             try {
-                val config = WarpConfig.build(effective, settings, chain)
-                startTunnel(config, TunnelKind.Warp)
+                val config = XrayConfigBuilder.buildWarp(effective, settings, chain)
+                startTunnel(config, TunnelKind.Warp, VpnEngine.Xray, "Cloudflare WARP")
                 _state.update {
                     it.copy(
                         notice = if (chain != null) {
@@ -547,14 +558,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         try {
             val pings: Map<String, Int?> = if (useProxy) {
-                proxyPinger.pingAll(raw!!, snapshot) { id, value ->
-                    _state.update { current ->
-                        current.copy(
-                            servers = current.servers.map { server ->
-                                if (server.id == id) server.copy(pingMs = value) else server
-                            },
-                        )
-                    }
+                val app = getApplication<Application>()
+                val semaphore = Semaphore(3)
+                coroutineScope {
+                    snapshot.map { server ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                val value = runCatching {
+                                    val source = SubscriptionParser.extractOutbound(
+                                        raw!!,
+                                        server.id,
+                                    ) ?: return@runCatching null
+                                    val outbound = SingBoxToXray.convert(source, settings)
+                                        ?: return@runCatching null
+                                    val single = org.json.JSONObject().put(
+                                        "outbounds",
+                                        org.json.JSONArray().put(outbound),
+                                    )
+                                    measureThroughXray(app, single.toString())
+                                }.getOrNull()
+                                _state.update { current ->
+                                    current.copy(
+                                        servers = current.servers.map { item ->
+                                            if (item.id == server.id) {
+                                                item.copy(pingMs = value)
+                                            } else {
+                                                item
+                                            }
+                                        },
+                                    )
+                                }
+                                server.id to value
+                            }
+                        }
+                    }.awaitAll().toMap()
                 }
             } else {
                 val semaphore = Semaphore(8)
@@ -605,6 +642,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { pingServersInternal() }
     }
 
+    /**
+     * Runs the core measurement on a detached job so that the user-configured
+     * timeout actually bounds the wait: the blocking native call cannot be
+     * interrupted, but the UI is not held hostage by it.
+     */
+    private suspend fun measureThroughXray(app: Application, config: String): Int? {
+        val url = settings.pingUrl.trim().ifBlank {
+            "https://cp.cloudflare.com/generate_204"
+        }
+        val timeoutMs = settings.pingTimeout.coerceIn(2, 60) * 1000L
+        val deferred = CoroutineScope(Dispatchers.IO).async {
+            XrayEngine.measure(app, config, url)
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            deferred.cancel()
+        }
+    }
+
     private fun pingServer(server: ServerInfo, method: PingMethod): Int? =
         if (method == PingMethod.Icmp) {
             PingUtil.icmp(server.host)
@@ -625,10 +682,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val method = settings.pingMethod
                 val raw = rawConfig
                 if (method == PingMethod.Proxy && !raw.isNullOrBlank()) {
-                    val samples = proxyPinger
-                        .pingSamples(raw, server, count = 5)
-                    _state.update {
-                        it.copy(pingSummary = PingUtil.summarize(samples))
+                    val app = getApplication<Application>()
+                    val samples = mutableListOf<Int?>()
+                    repeat(5) {
+                        val value = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val source = SubscriptionParser.extractOutbound(
+                                    raw,
+                                    server.id,
+                                ) ?: return@runCatching null
+                                val outbound = SingBoxToXray.convert(source, settings)
+                                    ?: return@runCatching null
+                                val single = org.json.JSONObject().put(
+                                    "outbounds",
+                                    org.json.JSONArray().put(outbound),
+                                )
+                                measureThroughXray(app, single.toString())
+                            }.getOrNull()
+                        }
+                        samples.add(value)
+                        _state.update {
+                            it.copy(pingSummary = PingUtil.summarize(samples.toList()))
+                        }
+                        delay(150)
                     }
                 } else {
                     val effective = if (method == PingMethod.Proxy) {
@@ -719,6 +795,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun prepareVpn(): Intent? = VpnController.prepare(getApplication())
 
     fun connectVpn() {
+        restartJob?.cancel()
         val current = _state.value
         val raw = rawConfig
         val selected = current.selectedServerId
@@ -731,8 +808,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         try {
-            val config = SubscriptionParser.buildConfig(raw, selected, settings)
-            startTunnel(config, TunnelKind.Server)
+            val xrayConfig = runCatching {
+                XrayConfigBuilder.build(raw, selected, settings)
+            }.getOrNull()
+            if (xrayConfig != null) {
+                val serverName = current.servers
+                    .firstOrNull { it.id == selected }
+                    ?.name
+                    ?: "VPN"
+                startTunnel(xrayConfig, TunnelKind.Server, VpnEngine.Xray, serverName)
+            } else {
+                _state.update {
+                    it.copy(
+                        notice = "Этот протокол пока не поддерживается Xray-движком",
+                    )
+                }
+            }
         } catch (error: Exception) {
             _state.update { it.copy(notice = error.message ?: "Не удалось собрать конфигурацию") }
         }
@@ -743,14 +834,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * already running it is stopped first, because the service reads its config
      * only once at startup.
      */
-    private fun startTunnel(config: String, kind: TunnelKind) {
+    private fun startTunnel(
+        config: String,
+        kind: TunnelKind,
+        engine: VpnEngine = VpnEngine.Xray,
+        serverName: String = "VPN",
+    ) {
         val status = VpnState.status.value
         if (status == VpnStatus.Connected || status == VpnStatus.Starting) {
             viewModelScope.launch {
                 VpnController.stop(getApplication())
                 delay(600)
                 try {
-                    VpnController.writeConfig(getApplication(), config)
+                    VpnController.writeConfig(getApplication(), config, engine, serverName)
                     VpnController.start(getApplication())
                     _state.update { it.copy(tunnelKind = kind) }
                 } catch (error: Exception) {
@@ -760,7 +856,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } else {
-            VpnController.writeConfig(getApplication(), config)
+            VpnController.writeConfig(getApplication(), config, engine, serverName)
             VpnController.start(getApplication())
             _state.update { it.copy(tunnelKind = kind) }
         }
@@ -796,8 +892,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 previous.muxProtocol != settings.muxProtocol ||
                 previous.muxMaxStreams != settings.muxMaxStreams ||
                 previous.muxPadding != settings.muxPadding ||
+                previous.muxXudpConcurrency != settings.muxXudpConcurrency ||
+                previous.muxQuic != settings.muxQuic ||
                 previous.fragment != settings.fragment ||
-                previous.fragmentFallbackDelay != settings.fragmentFallbackDelay
+                previous.fragmentPackets != settings.fragmentPackets ||
+                previous.fragmentSize != settings.fragmentSize ||
+                previous.fragmentInterval != settings.fragmentInterval ||
+                previous.fragmentMaxSplit != settings.fragmentMaxSplit ||
+                previous.fragmentFallbackDelay != settings.fragmentFallbackDelay ||
+                previous.noise != settings.noise ||
+                previous.noiseType != settings.noiseType ||
+                previous.noisePacket != settings.noisePacket ||
+                previous.noiseDelay != settings.noiseDelay ||
+                previous.dnsStrategy != settings.dnsStrategy ||
+                previous.routingActive != settings.routingActive
         if (connectionChanged) {
             restartVpnIfConnected()
         }
@@ -1171,7 +1279,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkForUpdates() {
+    fun checkForUpdates(silent: Boolean = false) {
         viewModelScope.launch {
             try {
                 val payload = withContext(Dispatchers.IO) {
@@ -1199,21 +1307,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val newer = compareVersions(latest, BuildConfig.VERSION_NAME) > 0
-                _state.update {
-                    it.copy(
-                        notice = if (newer) {
-                            "Доступна версия $latest"
-                        } else {
-                            "Установлена последняя версия"
-                        },
-                    )
+                if (!silent || newer) {
+                    _state.update {
+                        it.copy(
+                            notice = if (newer) {
+                                "Доступна версия $latest"
+                            } else {
+                                "Установлена последняя версия"
+                            },
+                        )
+                    }
                 }
-                if (newer && !apkUrl.isNullOrBlank()) {
+                if (newer && !silent && !apkUrl.isNullOrBlank()) {
                     openUrl(apkUrl)
                 }
             } catch (error: Exception) {
-                _state.update {
-                    it.copy(notice = "Не удалось проверить обновления: ${error.message}")
+                if (!silent) {
+                    _state.update {
+                        it.copy(notice = "Не удалось проверить обновления: ${error.message}")
+                    }
                 }
             }
         }

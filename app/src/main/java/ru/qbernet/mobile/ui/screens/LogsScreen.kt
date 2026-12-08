@@ -103,7 +103,7 @@ fun LogsScreen() {
         ScreenHeader(
             eyebrow = "диагностика",
             title = "Логи",
-            subtitle = "События приложения, VPN и sing-box. Без паролей и токенов.",
+            subtitle = "События приложения, VPN и Xray-core. Без паролей и токенов.",
             actions = {
                 IconButton(
                     onClick = {
