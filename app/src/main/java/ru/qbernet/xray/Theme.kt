@@ -1,4 +1,4 @@
-package ru.qbernet.mobile.ui.theme
+﻿package ru.qbernet.xray
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -41,3 +41,4 @@ fun QberNetTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+

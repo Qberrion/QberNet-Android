@@ -1,43 +1,35 @@
 # Third-party notices
 
-QberNet Android bundles the following components. The corresponding license
-texts are available in the upstream repositories.
+## Xray-core
 
-## sing-box / libbox
+- Project: https://github.com/XTLS/Xray-core
+- License: MPL-2.0
+- Role: proxy engine (VLESS/VMess/Trojan/Shadowsocks/SOCKS, TLS/REALITY,
+  gRPC/WS/HTTPUpgrade/XHTTP, routing, TUN).
 
-- Project: https://github.com/SagerNet/sing-box
-- AAR build: https://github.com/aminnima2/najdivpn-libbox-build/releases/tag/libbox-1.12.25
-- License: GPL-3.0
-- Role: embedded sing-box engine (`libbox.aar`) for TUN,
-  VLESS/VMess/Trojan/Shadowsocks/Hysteria2/TUIC/WireGuard.
-- The AAR is downloaded by `scripts/fetch-libbox.ps1` and is not committed to
-  git.
+## AndroidLibXrayLite
 
-## OkHttp
-
-- Project: https://github.com/square/okhttp
-- License: Apache-2.0
-- Role: HTTP client for the Bedolaga Cabinet API and subscription download.
+- Project: https://github.com/2dust/AndroidLibXrayLite
+- License: see upstream repository
+- Role: Android AAR wrapper (`libv2ray.aar`) around Xray-core, including the TUN
+  fd bridge and traffic counters. The AAR is downloaded by
+  `scripts/fetch-libv2ray.ps1` and is not committed to git.
 
 ## AndroidX / Jetpack Compose
 
 - Project: https://github.com/androidx/androidx
 - License: Apache-2.0
-- Role: UI, lifecycle, navigation, security-crypto.
+- Role: UI, lifecycle, security-crypto.
 
-## Kotlin
+## OkHttp
 
-- Project: https://github.com/JetBrains/kotlin
+- Project: https://github.com/square/okhttp
 - License: Apache-2.0
-- Role: application language and coroutines runtime.
+- Role: subscription downloads.
 
-## SnakeYAML
+## Happ / INCY
 
-- Project: https://bitbucket.org/snakeyaml/snakeyaml
-- License: Apache-2.0
-- Role: parsing Clash/mihomo YAML profiles on import.
-
-## org.json
-
-- Project: https://github.com/douglascrockford/JSON-java
-- License: JSON License (used for unit tests only)
+Happ and INCY are third-party clients; their application code is not bundled or
+copied. This project implements the public Happ/INCY routing profile format and
+deep-link schemes for interoperability, and uses the open-source Xray-core that
+those clients also build upon.

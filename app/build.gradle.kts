@@ -1,54 +1,28 @@
-plugins {
+﻿plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseKeystore = System.getenv("QBERNET_MOBILE_KEYSTORE")
-    ?.takeIf { it.isNotBlank() }
-    ?.let { rootProject.file(it) }
-    ?: rootProject.file(".secrets/qbernet-mobile.jks")
-val releasePasswordFile = rootProject.file(".secrets/mobile-keystore-password.txt")
-val releasePassword = System.getenv("QBERNET_MOBILE_KEYSTORE_PASSWORD")
-    ?: releasePasswordFile.takeIf { it.exists() }?.readText()?.trim()
-    ?: ""
-val hasReleaseSigning = releaseKeystore.exists() && releasePassword.isNotBlank()
-
 android {
-    namespace = "ru.qbernet.mobile"
+    namespace = "ru.qbernet.xray"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "ru.qbernet.mobile"
+        applicationId = "ru.qbernet.xray"
         minSdk = 26
         targetSdk = 35
-        versionCode = 500
-        versionName = "0.5.0"
+        versionCode = 1
+        versionName = "0.6.0-xray"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 
-    signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = releaseKeystore
-                storePassword = releasePassword
-                keyAlias = "qbernet"
-                keyPassword = releasePassword
-            }
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -74,13 +48,6 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        }
-    }
-
-    testOptions {
-        unitTests.isReturnDefaultValues = true
     }
 
     lint {
@@ -90,7 +57,7 @@ android {
 }
 
 dependencies {
-    implementation(files("libs/libbox.aar"))
+    implementation(files("libs/libv2ray.aar"))
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
@@ -103,16 +70,14 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.navigation:navigation-compose:2.8.5")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("org.yaml:snakeyaml:2.2")
-
-    debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
