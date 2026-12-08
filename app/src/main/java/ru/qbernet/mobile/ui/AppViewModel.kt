@@ -3,6 +3,7 @@ package ru.qbernet.mobile.ui
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.TrafficStats
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -29,23 +31,36 @@ import ru.qbernet.mobile.data.ApiException
 import ru.qbernet.mobile.data.AppEntry
 import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.AuthExpiredException
+import ru.qbernet.mobile.data.ConnectionSession
+import ru.qbernet.mobile.data.DiagnosticsClient
+import ru.qbernet.mobile.data.LogLevel
 import ru.qbernet.mobile.data.LogStore
+import ru.qbernet.mobile.data.NetworkStats
+import ru.qbernet.mobile.data.PingMethod
+import ru.qbernet.mobile.data.PingSummary
+import ru.qbernet.mobile.data.SUBSCRIPTION_BEDOLAGA
+import ru.qbernet.mobile.data.ServerInfo
 import ru.qbernet.mobile.data.SessionStore
 import ru.qbernet.mobile.data.SplitMode
 import ru.qbernet.mobile.data.SubscriptionCache
 import ru.qbernet.mobile.data.SubscriptionParser
-import ru.qbernet.mobile.data.SubscriptionSnapshot
+import ru.qbernet.mobile.data.SubscriptionSource
+import ru.qbernet.mobile.data.SubscriptionSourceInfo
+import ru.qbernet.mobile.data.SubscriptionStore
 import ru.qbernet.mobile.data.UiState
 import ru.qbernet.mobile.vpn.PingUtil
 import ru.qbernet.mobile.vpn.VpnController
 import ru.qbernet.mobile.vpn.VpnState
 import ru.qbernet.mobile.vpn.VpnStatus
+import java.util.UUID
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val session = SessionStore(application)
     private val api = ApiClient(session)
     private val cache = SubscriptionCache(application)
+    private val subscriptions = SubscriptionStore(application)
+    private val diagnosticsClient = DiagnosticsClient(application)
 
     private val _state = MutableStateFlow(UiState(version = BuildConfig.VERSION_NAME))
     val state = _state.asStateFlow()
@@ -54,11 +69,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var rawConfig: String? = null
     private var autoConnectAttempted = false
     private var restartJob: Job? = null
+    private var networkJob: Job? = null
+    private var transactionsBusy = false
+
+    private var activeSessionId: String? = null
+    private var activeSessionStartedAt: Long = 0L
+    private var activeSessionServer: String = ""
+    private var activeSessionProtocol: String = ""
+    private var activeSessionBaseRx: Long = 0L
+    private var activeSessionBaseTx: Long = 0L
 
     init {
         viewModelScope.launch {
             VpnState.status.collect { status ->
-                _state.update { it.copy(vpnStatus = status) }
+                handleVpnStatus(status)
             }
         }
         viewModelScope.launch {
@@ -69,12 +93,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         restoreSession()
     }
 
+    private fun handleVpnStatus(status: VpnStatus) {
+        val previous = _state.value.vpnStatus
+        _state.update { it.copy(vpnStatus = status) }
+        if (status == VpnStatus.Connected && previous != VpnStatus.Connected) {
+            startSession()
+            startNetworkTracking()
+        } else if (
+            (status == VpnStatus.Stopped || status == VpnStatus.Error) &&
+            (previous == VpnStatus.Connected || previous == VpnStatus.Starting)
+        ) {
+            stopNetworkTracking()
+            finishSession()
+        }
+    }
+
     private fun restoreSession() {
         val cached = cache.load()
-        rawConfig = cached?.rawConfig
+        val favorites = session.loadFavorites()
+        val recent = session.loadRecentServers()
+        val sources = ensureBedolagaSource(cached)
+        val activeId = subscriptions.activeId()
+            .takeIf { id -> sources.any { it.id == id } }
+            ?: SUBSCRIPTION_BEDOLAGA
+        val raw = when (activeId) {
+            SUBSCRIPTION_BEDOLAGA -> cached?.rawConfig
+                ?: subscriptions.raw(SUBSCRIPTION_BEDOLAGA)
+            else -> subscriptions.raw(activeId)
+        }
+        rawConfig = raw
+        val servers = raw?.let(::parseServers).orEmpty()
         val selected = settings.selectedServerId
-            ?.takeIf { id -> cached?.servers?.any { it.id == id } == true }
-            ?: cached?.servers?.firstOrNull()?.id
+            ?.takeIf { id -> servers.any { it.id == id } }
+            ?: servers.firstOrNull()?.id
         if (selected != settings.selectedServerId) {
             settings = settings.copy(selectedServerId = selected)
             session.saveSettings(settings)
@@ -84,10 +135,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 booting = false,
                 authed = session.hasSession,
                 email = session.email,
+                userName = session.userName,
+                referralCode = session.referralCode,
                 subscription = cached?.info,
-                servers = cached?.servers.orEmpty(),
+                servers = decorateServers(servers, favorites, recent),
                 selectedServerId = selected,
                 settings = settings,
+                favorites = favorites,
+                recentServers = recent,
+                subscriptions = sources,
+                activeSubscriptionId = activeId,
+                sessions = session.loadSessions(),
+                hwid = session.hwid,
+                network = NetworkStats(),
             )
         }
         if (session.hasSession) {
@@ -95,6 +155,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 syncAll(silent = cached != null)
             }
         }
+    }
+
+    private fun ensureBedolagaSource(
+        cached: ru.qbernet.mobile.data.SubscriptionSnapshot?,
+    ): List<SubscriptionSourceInfo> {
+        val existing = subscriptions.list().toMutableList()
+        if (existing.none { it.id == SUBSCRIPTION_BEDOLAGA }) {
+            val info = cached?.info
+            val source = SubscriptionSourceInfo(
+                id = SUBSCRIPTION_BEDOLAGA,
+                name = "QberNet",
+                source = SubscriptionSource.Bedolaga,
+                url = info?.subscriptionUrl,
+                format = "sing-box",
+                serverCount = cached?.servers?.size ?: 0,
+                updatedAt = System.currentTimeMillis(),
+            )
+            subscriptions.upsert(source)
+            cached?.rawConfig?.let { subscriptions.saveRaw(SUBSCRIPTION_BEDOLAGA, it) }
+            existing.add(source)
+        }
+        if (subscriptions.raw(SUBSCRIPTION_BEDOLAGA).isNullOrBlank()) {
+            cached?.rawConfig?.let { subscriptions.saveRaw(SUBSCRIPTION_BEDOLAGA, it) }
+        }
+        return existing
     }
 
     fun login(serverUrl: String, email: String, password: String) {
@@ -110,6 +195,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val tokens = api.login(normalized, email, password)
                 session.serverUrl = normalized
                 session.email = email.trim()
+                session.userName = tokens.userName
+                session.referralCode = tokens.referralCode
                 session.saveTokens(tokens.accessToken, tokens.refreshToken)
                 settings = settings.copy(serverUrl = normalized)
                 session.saveSettings(settings)
@@ -117,9 +204,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         authed = true,
                         email = email.trim(),
+                        userName = tokens.userName,
+                        referralCode = tokens.referralCode,
+                        balance = ru.qbernet.mobile.data.BalanceInfo(
+                            rubles = tokens.balanceRubles,
+                            kopeks = tokens.balanceKopeks,
+                        ),
                         loginBusy = false,
                         loginError = null,
                         settings = settings,
+                        hwid = session.hwid,
                     )
                 }
                 syncAll(silent = false)
@@ -148,26 +242,53 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     throw ApiException("В подписке нет доступных серверов")
                 }
                 cache.save(raw, info)
-                rawConfig = raw
-                val selected = settings.selectedServerId
-                    ?.takeIf { id -> servers.any { it.id == id } }
-                    ?: servers.first().id
-                if (selected != settings.selectedServerId) {
-                    settings = settings.copy(selectedServerId = selected)
-                    session.saveSettings(settings)
+                subscriptions.saveRaw(SUBSCRIPTION_BEDOLAGA, raw)
+                subscriptions.upsert(
+                    SubscriptionSourceInfo(
+                        id = SUBSCRIPTION_BEDOLAGA,
+                        name = "QberNet",
+                        source = SubscriptionSource.Bedolaga,
+                        url = info.subscriptionUrl,
+                        format = "sing-box",
+                        serverCount = servers.size,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                val activeId = _state.value.activeSubscriptionId
+                if (activeId == SUBSCRIPTION_BEDOLAGA) {
+                    rawConfig = raw
+                    val favorites = _state.value.favorites
+                    val recent = _state.value.recentServers
+                    val selected = settings.selectedServerId
+                        ?.takeIf { id -> servers.any { it.id == id } }
+                        ?: servers.first().id
+                    if (selected != settings.selectedServerId) {
+                        settings = settings.copy(selectedServerId = selected)
+                        session.saveSettings(settings)
+                    }
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            subscription = info,
+                            servers = decorateServers(servers, favorites, recent),
+                            selectedServerId = selected,
+                            settings = settings,
+                            subscriptions = subscriptions.list(),
+                            lastSyncAt = System.currentTimeMillis(),
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            subscription = info,
+                            subscriptions = subscriptions.list(),
+                            lastSyncAt = System.currentTimeMillis(),
+                        )
+                    }
                 }
-                _state.update {
-                    it.copy(
-                        syncing = false,
-                        subscription = info,
-                        servers = servers,
-                        selectedServerId = selected,
-                        settings = settings,
-                        lastSyncAt = System.currentTimeMillis(),
-                    )
-                }
-                refreshAccountInternal()
-                pingServersInternal()
+                refreshAccountInternal(page = 1, append = false)
+                if (settings.pingOnLaunch) pingServersInternal()
                 maybeAutoConnect()
             } catch (error: AuthExpiredException) {
                 logout()
@@ -184,51 +305,80 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh() {
         syncAll(silent = false)
-        viewModelScope.launch { refreshAccountInternal() }
+        viewModelScope.launch { refreshAccountInternal(page = 1, append = false) }
     }
 
-    private suspend fun refreshAccountInternal() {
+    private suspend fun refreshAccountInternal(page: Int, append: Boolean) {
         if (!session.hasSession) return
-        val balance = runCatching { AccountParser.parseBalance(api.get("/cabinet/balance")) }.getOrNull()
-        val transactions = runCatching {
-            AccountParser.parseTransactions(
-                api.get("/cabinet/balance/transactions?page=1&per_page=20"),
-            )
-        }.getOrDefault(emptyList())
+        val balance = runCatching {
+            AccountParser.parseBalance(api.get("/cabinet/balance"))
+        }.getOrNull()
+        val txPayload = runCatching {
+            api.get("/cabinet/balance/transactions?page=$page&per_page=20")
+        }.getOrNull()
+        val transactions = txPayload?.let(AccountParser::parseTransactions).orEmpty()
+        val meta = txPayload?.let(AccountParser::parseTransactionPage)
         val methods = runCatching {
             AccountParser.parsePaymentMethods(api.getArray("/cabinet/balance/payment-methods"))
         }.getOrDefault(emptyList())
-        _state.update {
-            it.copy(
-                balance = balance ?: it.balance,
-                transactions = transactions,
-                paymentMethods = methods,
+        _state.update { current ->
+            val merged = if (append) {
+                (current.transactions + transactions).distinctBy { it.id }
+            } else {
+                transactions
+            }
+            current.copy(
+                balance = balance ?: current.balance,
+                transactions = merged,
+                transactionPage = meta?.page ?: page,
+                transactionPages = (meta?.pages ?: 1).coerceAtLeast(1),
+                transactionTotal = meta?.total ?: merged.size,
+                paymentMethods = methods.ifEmpty { current.paymentMethods },
             )
+        }
+    }
+
+    fun loadMoreTransactions() {
+        val current = _state.value
+        if (transactionsBusy || current.transactionPage >= current.transactionPages) return
+        transactionsBusy = true
+        viewModelScope.launch {
+            try {
+                refreshAccountInternal(page = current.transactionPage + 1, append = true)
+            } finally {
+                transactionsBusy = false
+            }
         }
     }
 
     private suspend fun pingServersInternal() {
         val snapshot = _state.value.servers
         if (snapshot.isEmpty()) return
+        _state.update { it.copy(serversPinging = true) }
+        val method = settings.pingMethod
         val semaphore = Semaphore(8)
         val pings = coroutineScope {
             snapshot.map { server ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
-                        server.id to PingUtil.icmp(server.host)
+                        server.id to pingServer(server, method)
                     }
                 }
             }.awaitAll().toMap()
         }
         _state.update { current ->
             current.copy(
+                serversPinging = false,
                 servers = current.servers.map { server ->
                     server.copy(pingMs = pings[server.id])
                 },
             )
         }
         LogStore.add(
-            "ICMP-пинг: ${pings.values.count { it != null }}/${pings.size} серверов ответили",
+            "Пинг (${if (method == PingMethod.Icmp) "ICMP" else "TCP"}): " +
+                "${pings.values.count { it != null }}/${pings.size} серверов ответили",
+            LogLevel.Info,
+            "ping",
         )
     }
 
@@ -236,12 +386,95 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { pingServersInternal() }
     }
 
+    private fun pingServer(server: ServerInfo, method: PingMethod): Int? =
+        if (method == PingMethod.Icmp) {
+            PingUtil.icmp(server.host)
+        } else {
+            PingUtil.tcp(server.host, server.port)
+        }
+
+    fun measurePingSummary() {
+        if (_state.value.pingBusy) return
+        val server = currentServer()
+        if (server == null) {
+            _state.update { it.copy(notice = "Сначала выберите сервер") }
+            return
+        }
+        _state.update { it.copy(pingBusy = true, pingSummary = PingSummary()) }
+        viewModelScope.launch {
+            try {
+                val samples = mutableListOf<Int?>()
+                repeat(5) {
+                    val value = withContext(Dispatchers.IO) {
+                        pingServer(server, settings.pingMethod)
+                    }
+                    samples.add(value)
+                    _state.update {
+                        it.copy(pingSummary = PingUtil.summarize(samples.toList()))
+                    }
+                    delay(250)
+                }
+            } finally {
+                _state.update { it.copy(pingBusy = false) }
+            }
+        }
+    }
+
     fun selectServer(id: String) {
         if (_state.value.selectedServerId == id) return
         settings = settings.copy(selectedServerId = id)
         session.saveSettings(settings)
-        _state.update { it.copy(selectedServerId = id, settings = settings) }
+        val recent = (listOf(id) + _state.value.recentServers.filter { it != id }).take(12)
+        session.saveRecentServers(recent)
+        _state.update {
+            it.copy(
+                selectedServerId = id,
+                settings = settings,
+                recentServers = recent,
+                servers = decorateServers(it.servers, it.favorites, recent),
+            )
+        }
         restartVpnIfConnected()
+    }
+
+    fun toggleFavorite(id: String) {
+        val current = _state.value.favorites
+        val next = if (id in current) current - id else current + id
+        session.saveFavorites(next)
+        _state.update {
+            it.copy(
+                favorites = next,
+                servers = decorateServers(it.servers, next, it.recentServers),
+            )
+        }
+    }
+
+    fun smartConnect() {
+        val best = bestServer()
+        if (best == null) {
+            _state.update { it.copy(notice = "Нет доступных серверов") }
+            return
+        }
+        val wasConnected = _state.value.vpnStatus == VpnStatus.Connected
+        selectServer(best.id)
+        _state.update { it.copy(notice = "Лучший сервер: ${best.name}") }
+        if (!wasConnected) {
+            viewModelScope.launch {
+                delay(300)
+                connectVpn()
+            }
+        }
+    }
+
+    private fun bestServer(): ServerInfo? {
+        val current = _state.value
+        return current.servers.minByOrNull { server ->
+            var score = (server.pingMs ?: 220).toLong()
+            if (server.name.contains("BRIDGE", ignoreCase = true)) score += 120
+            if (server.id in current.favorites) score -= 35
+            if (server.id in current.recentServers) score -= 15
+            score
+        }
     }
 
     fun prepareVpn(): Intent? = VpnController.prepare(getApplication())
@@ -285,10 +518,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 previous.dns != settings.dns ||
                 previous.ipv6 != settings.ipv6 ||
                 previous.splitMode != settings.splitMode ||
-                previous.splitApps != settings.splitApps
+                previous.splitApps != settings.splitApps ||
+                previous.tunStack != settings.tunStack ||
+                previous.strictRoute != settings.strictRoute ||
+                previous.routingPreset != settings.routingPreset ||
+                previous.bypassDomains != settings.bypassDomains ||
+                previous.bypassIps != settings.bypassIps ||
+                previous.logLevel != settings.logLevel
         if (connectionChanged) {
             restartVpnIfConnected()
         }
+    }
+
+    fun resetSettings() {
+        val serverUrl = settings.serverUrl
+        val selected = settings.selectedServerId
+        settings = AppSettings(serverUrl = serverUrl, selectedServerId = selected)
+        session.saveSettings(settings)
+        _state.update { it.copy(settings = settings) }
+        restartVpnIfConnected()
     }
 
     fun setSplitMode(mode: SplitMode) {
@@ -323,7 +571,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>()
                 val packageManager = context.packageManager
                 runCatching {
-                    val launcherIntent = android.content.Intent(Intent.ACTION_MAIN)
+                    val launcherIntent = Intent(Intent.ACTION_MAIN)
                         .addCategory(Intent.CATEGORY_LAUNCHER)
                     val launchable = packageManager
                         .queryIntentActivities(launcherIntent, 0)
@@ -344,7 +592,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         .sortedWith(compareBy({ it.system }, { it.label.lowercase() }))
                         .toList()
                 }.getOrElse { error ->
-                    LogStore.add("Не удалось получить список приложений: ${error.message}")
+                    LogStore.add(
+                        "Не удалось получить список приложений: ${error.message}",
+                        LogLevel.Error,
+                        "apps",
+                    )
                     emptyList()
                 }
             }
@@ -369,23 +621,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun topUp(amountKopeks: Int) {
+    fun topUp(amountKopeks: Int, methodId: String, optionId: String?) {
+        if (_state.value.topupBusy) return
+        _state.update { it.copy(topupBusy = true) }
         viewModelScope.launch {
             try {
-                val method = _state.value.paymentMethods.firstOrNull { it.id == "yookassa" }
-                    ?: _state.value.paymentMethods.firstOrNull()
-                    ?: throw ApiException("Нет доступных способов оплаты")
-                val body = JSONObject()
-                    .put("amount_kopeks", amountKopeks)
-                    .put("payment_method", method.id)
-                val result = api.post("/cabinet/balance/topup", body)
+                val method = _state.value.paymentMethods.firstOrNull { it.id == methodId }
+                    ?: throw ApiException("Способ оплаты недоступен")
+                if (amountKopeks < method.minKopeks) {
+                    throw ApiException(
+                        "Минимальная сумма — ${method.minKopeks / 100} ₽",
+                    )
+                }
+                val body = JSONObject().put("amount_kopeks", amountKopeks)
+                val result = if (methodId == "telegram_stars" || methodId == "stars") {
+                    api.post("/cabinet/balance/stars-invoice", body)
+                } else {
+                    body.put("payment_method", methodId)
+                    if (!optionId.isNullOrBlank()) {
+                        body.put("payment_option", optionId)
+                    }
+                    api.post("/cabinet/balance/topup", body)
+                }
                 val url = ApiClient.deepFindString(result, "payment_url")
                     ?: ApiClient.deepFindString(result, "invoice_url")
+                    ?: ApiClient.deepFindString(result, "url")
                     ?: throw ApiException("Сервер не вернул ссылку на оплату")
                 openUrl(url)
-                refreshAccountInternal()
+                refreshAccountInternal(page = 1, append = false)
             } catch (error: Exception) {
-                _state.update { it.copy(notice = error.message ?: "Не удалось создать платёж") }
+                _state.update {
+                    it.copy(notice = error.message ?: "Не удалось создать платёж")
+                }
+            } finally {
+                _state.update { it.copy(topupBusy = false) }
             }
         }
     }
@@ -394,16 +663,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         VpnController.stop(getApplication())
         session.clearAuth()
         cache.clear()
+        session.saveFavorites(emptySet())
+        session.saveRecentServers(emptyList())
+        session.saveSessions(emptyList())
         rawConfig = null
-        settings = settings.copy(selectedServerId = null)
         autoConnectAttempted = false
+        settings = settings.copy(selectedServerId = null)
         _state.value = UiState(
             booting = false,
             authed = false,
             settings = settings,
             version = BuildConfig.VERSION_NAME,
         )
-        LogStore.add("Выход из аккаунта")
+        LogStore.add("Выход из аккаунта", LogLevel.Info, "auth")
     }
 
     fun clearNotice() {
@@ -412,6 +684,209 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLoginError() {
         _state.update { it.copy(loginError = null) }
+    }
+
+    fun activateSubscription(id: String) {
+        val source = _state.value.subscriptions.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch {
+            try {
+                val raw = subscriptions.raw(id)
+                    ?: source.url?.let { api.fetchSubscription(it) }
+                    ?: throw ApiException("Нет сохранённой конфигурации")
+                val config = JSONObject(raw)
+                val servers = SubscriptionParser.parseServers(config)
+                if (servers.isEmpty()) {
+                    throw ApiException("В подписке нет доступных серверов")
+                }
+                subscriptions.saveRaw(id, raw)
+                subscriptions.setActiveId(id)
+                rawConfig = raw
+                val favorites = _state.value.favorites
+                val recent = _state.value.recentServers
+                val selected = settings.selectedServerId
+                    ?.takeIf { serverId -> servers.any { it.id == serverId } }
+                    ?: servers.first().id
+                settings = settings.copy(selectedServerId = selected)
+                session.saveSettings(settings)
+                _state.update {
+                    it.copy(
+                        activeSubscriptionId = id,
+                        servers = decorateServers(servers, favorites, recent),
+                        selectedServerId = selected,
+                        settings = settings,
+                        notice = "Активная подписка: ${source.name}",
+                    )
+                }
+                restartVpnIfConnected()
+                if (settings.pingOnLaunch) pingServersInternal()
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(notice = error.message ?: "Не удалось активировать подписку")
+                }
+            }
+        }
+    }
+
+    fun importSubscription(url: String, name: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            _state.update { it.copy(notice = "Ссылка должна начинаться с http:// или https://") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(syncing = true) }
+            try {
+                val raw = api.fetchSubscription(trimmed)
+                val id = subscriptions.newId("url")
+                val count = saveImported(raw, id, name.ifBlank { Uri.parse(trimmed).host ?: "Подписка" }, SubscriptionSource.Url, trimmed)
+                _state.update {
+                    it.copy(
+                        syncing = false,
+                        subscriptions = subscriptions.list(),
+                        notice = "Импортировано серверов: $count",
+                    )
+                }
+                activateSubscription(id)
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        syncing = false,
+                        notice = error.message ?: "Не удалось импортировать подписку",
+                    )
+                }
+            }
+        }
+    }
+
+    fun importSubscriptionContent(raw: String, name: String) {
+        viewModelScope.launch {
+            try {
+                val id = subscriptions.newId("file")
+                val count = saveImported(
+                    raw,
+                    id,
+                    name.ifBlank { "Локальный профиль" },
+                    SubscriptionSource.File,
+                    null,
+                )
+                _state.update {
+                    it.copy(
+                        subscriptions = subscriptions.list(),
+                        notice = "Импортировано серверов: $count",
+                    )
+                }
+                activateSubscription(id)
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(notice = error.message ?: "Не удалось прочитать профиль")
+                }
+            }
+        }
+    }
+
+    private fun saveImported(
+        raw: String,
+        id: String,
+        name: String,
+        source: SubscriptionSource,
+        url: String?,
+    ): Int {
+        val config = JSONObject(raw)
+        val servers = SubscriptionParser.parseServers(config)
+        if (servers.isEmpty()) {
+            throw ApiException("В профиле нет серверов sing-box")
+        }
+        subscriptions.saveRaw(id, raw)
+        subscriptions.upsert(
+            SubscriptionSourceInfo(
+                id = id,
+                name = name,
+                source = source,
+                url = url,
+                format = "sing-box",
+                serverCount = servers.size,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        return servers.size
+    }
+
+    fun refreshSubscription(id: String) {
+        if (id == SUBSCRIPTION_BEDOLAGA) {
+            syncAll(silent = false)
+            return
+        }
+        val source = _state.value.subscriptions.firstOrNull { it.id == id } ?: return
+        if (source.source != SubscriptionSource.Url || source.url.isNullOrBlank()) {
+            _state.update { it.copy(notice = "Локальный профиль нельзя обновить") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(syncing = true) }
+            try {
+                val raw = api.fetchSubscription(source.url)
+                val count = saveImported(raw, id, source.name, source.source, source.url)
+                if (_state.value.activeSubscriptionId == id) {
+                    rawConfig = raw
+                    val servers = SubscriptionParser.parseServers(JSONObject(raw))
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            servers = decorateServers(servers, it.favorites, it.recentServers),
+                            subscriptions = subscriptions.list(),
+                            notice = "Обновлено серверов: $count",
+                        )
+                    }
+                    restartVpnIfConnected()
+                    if (settings.pingOnLaunch) pingServersInternal()
+                } else {
+                    _state.update {
+                        it.copy(
+                            syncing = false,
+                            subscriptions = subscriptions.list(),
+                            notice = "Обновлено серверов: $count",
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        syncing = false,
+                        notice = error.message ?: "Не удалось обновить подписку",
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSubscription(id: String) {
+        if (id == SUBSCRIPTION_BEDOLAGA) {
+            _state.update { it.copy(notice = "Подписку QberNet удалить нельзя") }
+            return
+        }
+        subscriptions.remove(id)
+        _state.update { it.copy(subscriptions = subscriptions.list()) }
+        if (_state.value.activeSubscriptionId == id) {
+            activateSubscription(SUBSCRIPTION_BEDOLAGA)
+        }
+    }
+
+    fun checkDiagnostics() {
+        if (_state.value.diagnosticsBusy) return
+        _state.update { it.copy(diagnosticsBusy = true) }
+        viewModelScope.launch {
+            try {
+                val info = diagnosticsClient.collect()
+                _state.update { it.copy(diagnostics = info, diagnosticsBusy = false) }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        diagnosticsBusy = false,
+                        notice = error.message ?: "Не удалось выполнить диагностику",
+                    )
+                }
+            }
+        }
     }
 
     fun checkForUpdates() {
@@ -485,6 +960,128 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 connectVpn()
             }
         }
+    }
+
+    private fun startSession() {
+        if (activeSessionId != null) return
+        val server = currentServer()
+        activeSessionId = UUID.randomUUID().toString()
+        activeSessionStartedAt = System.currentTimeMillis()
+        activeSessionServer = server?.name ?: "—"
+        activeSessionProtocol = server?.protocol ?: ""
+        val entry = ConnectionSession(
+            id = activeSessionId!!,
+            startedAt = activeSessionStartedAt,
+            serverName = activeSessionServer,
+            protocol = activeSessionProtocol,
+        )
+        val sessions = (listOf(entry) + _state.value.sessions)
+            .distinctBy { it.id }
+            .take(30)
+        session.saveSessions(sessions)
+        _state.update { it.copy(sessions = sessions) }
+    }
+
+    private fun finishSession() {
+        val id = activeSessionId ?: return
+        val endedAt = System.currentTimeMillis()
+        val network = _state.value.network
+        val sessions = _state.value.sessions.map { session ->
+            if (session.id == id && session.endedAt == null) {
+                session.copy(
+                    endedAt = endedAt,
+                    rxBytes = network.rxBytes,
+                    txBytes = network.txBytes,
+                )
+            } else {
+                session
+            }
+        }
+        session.saveSessions(sessions)
+        _state.update { it.copy(sessions = sessions) }
+        activeSessionId = null
+    }
+
+    private fun startNetworkTracking() {
+        stopNetworkTracking()
+        activeSessionBaseRx = totalRxBytes()
+        activeSessionBaseTx = totalTxBytes()
+        networkJob = viewModelScope.launch {
+            var lastRx = activeSessionBaseRx
+            var lastTx = activeSessionBaseTx
+            while (isActive) {
+                delay(1000)
+                val rx = totalRxBytes()
+                val tx = totalTxBytes()
+                val down = ((rx - lastRx).coerceAtLeast(0) * 8f / 1_000_000f)
+                val up = ((tx - lastTx).coerceAtLeast(0) * 8f / 1_000_000f)
+                lastRx = rx
+                lastTx = tx
+                _state.update { current ->
+                    val previous = current.network
+                    val downHistory = (previous.downHistory + down).takeLast(24)
+                    val upHistory = (previous.upHistory + up).takeLast(24)
+                    current.copy(
+                        network = NetworkStats(
+                            rxBytes = (rx - activeSessionBaseRx).coerceAtLeast(0),
+                            txBytes = (tx - activeSessionBaseTx).coerceAtLeast(0),
+                            downMbps = down,
+                            upMbps = up,
+                            downHistory = downHistory,
+                            upHistory = upHistory,
+                            active = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stopNetworkTracking() {
+        networkJob?.cancel()
+        networkJob = null
+        _state.update {
+            it.copy(
+                network = it.network.copy(
+                    downMbps = 0f,
+                    upMbps = 0f,
+                    active = false,
+                ),
+            )
+        }
+    }
+
+    private fun totalRxBytes(): Long {
+        val total = TrafficStats.getTotalRxBytes()
+        if (total > 0) return total
+        return TrafficStats.getMobileRxBytes().coerceAtLeast(0)
+    }
+
+    private fun totalTxBytes(): Long {
+        val total = TrafficStats.getTotalTxBytes()
+        if (total > 0) return total
+        return TrafficStats.getMobileTxBytes().coerceAtLeast(0)
+    }
+
+    private fun currentServer(): ServerInfo? {
+        val current = _state.value
+        return current.servers.firstOrNull { it.id == current.selectedServerId }
+            ?: current.servers.firstOrNull()
+    }
+
+    private fun parseServers(raw: String): List<ServerInfo> = runCatching {
+        SubscriptionParser.parseServers(JSONObject(raw))
+    }.getOrDefault(emptyList())
+
+    private fun decorateServers(
+        servers: List<ServerInfo>,
+        favorites: Set<String>,
+        recent: List<String>,
+    ): List<ServerInfo> = servers.map { server ->
+        server.copy(
+            favorite = server.id in favorites,
+            recent = server.id in recent,
+        )
     }
 
     private fun openUrl(url: String) {

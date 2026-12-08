@@ -51,8 +51,21 @@ class ApiClient(private val session: SessionStore) {
                 val access = deepFindString(json, "access_token")
                     ?: throw ApiException("Сервер не вернул access_token")
                 val refresh = deepFindString(json, "refresh_token")
-                LogStore.add("Вход выполнен: $email")
-                TokenResponse(access, refresh)
+                val user = json.optJSONObject("user")
+                val userName = user
+                    ?.optString("first_name")
+                    .orEmpty()
+                    .ifBlank { user?.optString("username").orEmpty() }
+                    .ifBlank { email.substringBefore('@') }
+                LogStore.add("Вход выполнен: $email", LogLevel.Info, "api")
+                TokenResponse(
+                    accessToken = access,
+                    refreshToken = refresh,
+                    userName = userName,
+                    referralCode = user?.optString("referral_code").orEmpty(),
+                    balanceRubles = user?.optDouble("balance_rubles", 0.0) ?: 0.0,
+                    balanceKopeks = user?.optLong("balance_kopeks", 0L) ?: 0L,
+                )
             }
         }
 

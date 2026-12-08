@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.provider.Settings
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 class SessionStore(private val context: Context) {
@@ -32,6 +34,14 @@ class SessionStore(private val context: Context) {
         get() = prefs.getString(KEY_EMAIL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_EMAIL, value).apply()
 
+    var userName: String
+        get() = prefs.getString(KEY_USER_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_USER_NAME, value).apply()
+
+    var referralCode: String
+        get() = prefs.getString(KEY_REFERRAL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_REFERRAL, value).apply()
+
     val accessToken: String?
         get() = prefs.getString(KEY_ACCESS, null)
 
@@ -53,6 +63,8 @@ class SessionStore(private val context: Context) {
             .remove(KEY_ACCESS)
             .remove(KEY_REFRESH)
             .remove(KEY_EMAIL)
+            .remove(KEY_USER_NAME)
+            .remove(KEY_REFERRAL)
             .remove(KEY_SELECTED_SERVER)
             .apply()
     }
@@ -94,12 +106,22 @@ class SessionStore(private val context: Context) {
         allowLan = prefs.getBoolean(KEY_ALLOW_LAN, false),
         autoConnect = prefs.getBoolean(KEY_AUTO_CONNECT, false),
         selectedServerId = selectedServerId,
-        splitMode = runCatching {
-            SplitMode.valueOf(prefs.getString(KEY_SPLIT_MODE, SplitMode.Off.name).orEmpty())
-        }.getOrDefault(SplitMode.Off),
-        splitApps = prefs.getStringSet(KEY_SPLIT_APPS, emptySet())
-            ?.toSet()
-            .orEmpty(),
+        splitMode = enumValue(prefs.getString(KEY_SPLIT_MODE, null), SplitMode.Off),
+        splitApps = prefs.getStringSet(KEY_SPLIT_APPS, emptySet())?.toSet().orEmpty(),
+        pingMethod = enumValue(prefs.getString(KEY_PING_METHOD, null), PingMethod.Icmp),
+        pingOnLaunch = prefs.getBoolean(KEY_PING_ON_LAUNCH, true),
+        tunStack = enumValue(prefs.getString(KEY_TUN_STACK, null), TunStack.Mixed),
+        strictRoute = prefs.getBoolean(KEY_STRICT_ROUTE, true),
+        dnsLeakProtection = prefs.getBoolean(KEY_DNS_LEAK, true),
+        bypassDomains = prefs.getString(KEY_BYPASS_DOMAINS, "") ?: "",
+        bypassIps = prefs.getString(KEY_BYPASS_IPS, "") ?: "",
+        routingPreset = enumValue(prefs.getString(KEY_ROUTING_PRESET, null), RoutingPreset.Global),
+        settingsLevel = enumValue(
+            prefs.getString(KEY_SETTINGS_LEVEL, null),
+            SettingsLevel.Novice,
+        ),
+        notifications = prefs.getBoolean(KEY_NOTIFICATIONS, true),
+        logLevel = enumValue(prefs.getString(KEY_LOG_LEVEL, null), LogLevel.Info),
     )
 
     fun saveSettings(settings: AppSettings) {
@@ -113,12 +135,88 @@ class SessionStore(private val context: Context) {
             .putBoolean(KEY_AUTO_CONNECT, settings.autoConnect)
             .putString(KEY_SPLIT_MODE, settings.splitMode.name)
             .putStringSet(KEY_SPLIT_APPS, settings.splitApps.toSet())
+            .putString(KEY_PING_METHOD, settings.pingMethod.name)
+            .putBoolean(KEY_PING_ON_LAUNCH, settings.pingOnLaunch)
+            .putString(KEY_TUN_STACK, settings.tunStack.name)
+            .putBoolean(KEY_STRICT_ROUTE, settings.strictRoute)
+            .putBoolean(KEY_DNS_LEAK, settings.dnsLeakProtection)
+            .putString(KEY_BYPASS_DOMAINS, settings.bypassDomains)
+            .putString(KEY_BYPASS_IPS, settings.bypassIps)
+            .putString(KEY_ROUTING_PRESET, settings.routingPreset.name)
+            .putString(KEY_SETTINGS_LEVEL, settings.settingsLevel.name)
+            .putBoolean(KEY_NOTIFICATIONS, settings.notifications)
+            .putString(KEY_LOG_LEVEL, settings.logLevel.name)
             .apply()
     }
+
+    fun loadFavorites(): Set<String> =
+        prefs.getStringSet(KEY_FAVORITES, emptySet())?.toSet().orEmpty()
+
+    fun saveFavorites(values: Set<String>) {
+        prefs.edit().putStringSet(KEY_FAVORITES, values.toSet()).apply()
+    }
+
+    fun loadRecentServers(): List<String> =
+        prefs.getString(KEY_RECENT_SERVERS, "")
+            .orEmpty()
+            .split('\n')
+            .map(String::trim)
+            .filter(String::isNotBlank)
+
+    fun saveRecentServers(values: List<String>) {
+        prefs.edit()
+            .putString(KEY_RECENT_SERVERS, values.distinct().take(12).joinToString("\n"))
+            .apply()
+    }
+
+    fun loadSessions(): List<ConnectionSession> {
+        val raw = prefs.getString(KEY_SESSIONS, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    add(
+                        ConnectionSession(
+                            id = item.optString("id"),
+                            startedAt = item.optLong("started_at"),
+                            endedAt = item.optLong("ended_at").takeIf { it > 0 },
+                            serverName = item.optString("server"),
+                            protocol = item.optString("protocol"),
+                            rxBytes = item.optLong("rx_bytes"),
+                            txBytes = item.optLong("tx_bytes"),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSessions(values: List<ConnectionSession>) {
+        val array = JSONArray()
+        values.take(30).forEach { session ->
+            array.put(
+                JSONObject()
+                    .put("id", session.id)
+                    .put("started_at", session.startedAt)
+                    .put("ended_at", session.endedAt ?: 0L)
+                    .put("server", session.serverName)
+                    .put("protocol", session.protocol)
+                    .put("rx_bytes", session.rxBytes)
+                    .put("tx_bytes", session.txBytes),
+            )
+        }
+        prefs.edit().putString(KEY_SESSIONS, array.toString()).apply()
+    }
+
+    private inline fun <reified T : Enum<T>> enumValue(raw: String?, fallback: T): T =
+        runCatching { enumValueOf<T>(raw.orEmpty()) }.getOrDefault(fallback)
 
     private companion object {
         const val KEY_SERVER_URL = "server_url"
         const val KEY_EMAIL = "email"
+        const val KEY_USER_NAME = "user_name"
+        const val KEY_REFERRAL = "referral_code"
         const val KEY_ACCESS = "access_token"
         const val KEY_REFRESH = "refresh_token"
         const val KEY_HWID = "hwid"
@@ -130,5 +228,19 @@ class SessionStore(private val context: Context) {
         const val KEY_AUTO_CONNECT = "auto_connect"
         const val KEY_SPLIT_MODE = "split_mode"
         const val KEY_SPLIT_APPS = "split_apps"
+        const val KEY_PING_METHOD = "ping_method"
+        const val KEY_PING_ON_LAUNCH = "ping_on_launch"
+        const val KEY_TUN_STACK = "tun_stack"
+        const val KEY_STRICT_ROUTE = "strict_route"
+        const val KEY_DNS_LEAK = "dns_leak"
+        const val KEY_BYPASS_DOMAINS = "bypass_domains"
+        const val KEY_BYPASS_IPS = "bypass_ips"
+        const val KEY_ROUTING_PRESET = "routing_preset"
+        const val KEY_SETTINGS_LEVEL = "settings_level"
+        const val KEY_NOTIFICATIONS = "notifications"
+        const val KEY_LOG_LEVEL = "log_level"
+        const val KEY_FAVORITES = "favorites"
+        const val KEY_RECENT_SERVERS = "recent_servers"
+        const val KEY_SESSIONS = "sessions"
     }
 }

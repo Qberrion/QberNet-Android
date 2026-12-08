@@ -14,7 +14,7 @@ object SubscriptionParser {
             throw ApiException("В подписке нет ссылки на конфигурацию")
         }
         return SubscriptionInfo(
-            status = data.optString("status", "unknown"),
+            status = data.clean("status").ifBlank { "unknown" },
             daysLeft = data.optInt("days_left", 0),
             trafficUsedGb = data.optDouble("traffic_used_gb", 0.0),
             trafficLimitGb = data.optDouble("traffic_limit_gb", 0.0),
@@ -22,6 +22,15 @@ object SubscriptionParser {
             deviceLimit = data.optInt("device_limit", 0),
             subscriptionUrl = url,
             isActive = data.optBoolean("is_active", true),
+            plan = data.clean("tariff_name").ifBlank { "QberNet" },
+            expiresAt = data.clean("end_date"),
+            timeLeft = data.clean("time_left_display"),
+            isExpired = data.optBoolean("is_expired", false),
+            isLimited = data.optBoolean("is_limited", false),
+            isTrial = data.optBoolean("is_trial", false),
+            autopayEnabled = data.optBoolean("autopay_enabled", false),
+            autopayDaysBefore = data.optInt("autopay_days_before", 3),
+            requiresTariffSelection = data.optBoolean("requires_tariff_selection", false),
         )
     }
 
@@ -143,6 +152,36 @@ object SubscriptionParser {
         route.put("auto_detect_interface", true)
         route.put("override_android_vpn", true)
 
+        val rules = route.optJSONArray("rules") ?: JSONArray().also {
+            route.put("rules", it)
+        }
+        if (settings.routingPreset == RoutingPreset.RuDirect) {
+            rules.put(
+                JSONObject()
+                    .put(
+                        "domain_suffix",
+                        JSONArray().put(".ru").put(".su").put(".рф"),
+                    )
+                    .put("outbound", "direct"),
+            )
+        }
+        val bypassDomains = parseLines(settings.bypassDomains)
+        if (bypassDomains.isNotEmpty()) {
+            rules.put(
+                JSONObject()
+                    .put("domain", JSONArray(bypassDomains))
+                    .put("outbound", "direct"),
+            )
+        }
+        val bypassIps = parseLines(settings.bypassIps)
+        if (bypassIps.isNotEmpty()) {
+            rules.put(
+                JSONObject()
+                    .put("ip_cidr", JSONArray(bypassIps))
+                    .put("outbound", "direct"),
+            )
+        }
+
         val inbounds = config.optJSONArray("inbounds") ?: JSONArray().also {
             config.put("inbounds", it)
         }
@@ -158,16 +197,17 @@ object SubscriptionParser {
             tun = JSONObject()
                 .put("type", "tun")
                 .put("tag", "tun-in")
-                .put("stack", "mixed")
+                .put("stack", settings.tunStack.value)
                 .put("auto_route", true)
-                .put("strict_route", true)
+                .put("strict_route", settings.strictRoute)
                 .put("inet4_address", "172.19.0.1/30")
                 .put("inet6_address", "fdfe:dcba:9876::1/126")
                 .put("mtu", settings.mtu)
             inbounds.put(tun)
         }
+        tun.put("stack", settings.tunStack.value)
         tun.put("auto_route", true)
-        tun.put("strict_route", true)
+        tun.put("strict_route", settings.strictRoute)
         if (!tun.has("inet4_address")) tun.put("inet4_address", "172.19.0.1/30")
         if (settings.mtu in 1200..9000) tun.put("mtu", settings.mtu)
         if (settings.ipv6) {
@@ -183,7 +223,7 @@ object SubscriptionParser {
             config.put("log", it)
         }
         log.put("disabled", false)
-        log.put("level", "info")
+        log.put("level", settings.logLevelName())
         log.put("timestamp", true)
 
         if (settings.dns.isNotBlank()) {
@@ -206,6 +246,23 @@ object SubscriptionParser {
         }
 
         return config.toString()
+    }
+
+    private fun parseLines(value: String): List<String> =
+        value.split('\n', ',', ' ')
+            .map(String::trim)
+            .filter(String::isNotBlank)
+
+    private fun JSONObject.clean(key: String): String =
+        optString(key)
+            .takeUnless { it.isBlank() || it.equals("null", ignoreCase = true) }
+            .orEmpty()
+
+    private fun AppSettings.logLevelName(): String = when (logLevel) {
+        LogLevel.Debug -> "debug"
+        LogLevel.Info -> "info"
+        LogLevel.Warn -> "warn"
+        LogLevel.Error -> "error"
     }
 
     fun protocolLabel(protocol: String): String = when (protocol.lowercase()) {

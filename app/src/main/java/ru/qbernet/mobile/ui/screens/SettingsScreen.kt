@@ -1,8 +1,11 @@
 package ru.qbernet.mobile.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,18 +21,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,22 +53,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.qbernet.mobile.data.AppSettings
+import ru.qbernet.mobile.data.LogLevel
+import ru.qbernet.mobile.data.PingMethod
+import ru.qbernet.mobile.data.RoutingPreset
+import ru.qbernet.mobile.data.SettingsLevel
 import ru.qbernet.mobile.data.SplitMode
+import ru.qbernet.mobile.data.TunStack
 import ru.qbernet.mobile.data.UiState
+import ru.qbernet.mobile.ui.components.FilterChip
+import ru.qbernet.mobile.ui.components.KeyValueRow
 import ru.qbernet.mobile.ui.components.QCard
 import ru.qbernet.mobile.ui.components.ScreenHeader
+import ru.qbernet.mobile.ui.components.SectionTitle
+import ru.qbernet.mobile.ui.components.Segmented
+import ru.qbernet.mobile.ui.components.StatusPill
 import ru.qbernet.mobile.ui.theme.QberAmber
 import ru.qbernet.mobile.ui.theme.QberDim
+import ru.qbernet.mobile.ui.theme.QberGreen
 import ru.qbernet.mobile.ui.theme.QberPrimary
 import ru.qbernet.mobile.ui.theme.QberRed
 import ru.qbernet.mobile.ui.theme.QberSecondary
 import ru.qbernet.mobile.ui.theme.QberSurfaceHigh
 import ru.qbernet.mobile.ui.theme.QberText
+import ru.qbernet.mobile.vpn.VpnStatus
+
+private val dnsPresets = listOf(
+    "Cloudflare" to "https://1.1.1.1/dns-query",
+    "Google" to "https://dns.google/dns-query",
+    "Quad9" to "https://dns.quad9.net/dns-query",
+    "AdGuard" to "https://dns.adguard-dns.com/dns-query",
+)
 
 @Composable
 fun SettingsScreen(
@@ -62,12 +97,70 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onSplitModeChange: (SplitMode) -> Unit,
     onOpenSplitApps: () -> Unit,
+    onReset: () -> Unit,
+    onOpenSearch: () -> Unit,
 ) {
+    val context = LocalContext.current
     var mtu by rememberSaveable { mutableStateOf(state.settings.mtu.toString()) }
     var dns by rememberSaveable { mutableStateOf(state.settings.dns) }
     var ipv6 by rememberSaveable { mutableStateOf(state.settings.ipv6) }
     var allowLan by rememberSaveable { mutableStateOf(state.settings.allowLan) }
     var autoConnect by rememberSaveable { mutableStateOf(state.settings.autoConnect) }
+    var pingMethod by rememberSaveable { mutableStateOf(state.settings.pingMethod) }
+    var pingOnLaunch by rememberSaveable { mutableStateOf(state.settings.pingOnLaunch) }
+    var tunStack by rememberSaveable { mutableStateOf(state.settings.tunStack) }
+    var strictRoute by rememberSaveable { mutableStateOf(state.settings.strictRoute) }
+    var routingPreset by rememberSaveable { mutableStateOf(state.settings.routingPreset) }
+    var bypassDomains by rememberSaveable { mutableStateOf(state.settings.bypassDomains) }
+    var bypassIps by rememberSaveable { mutableStateOf(state.settings.bypassIps) }
+    var logLevel by rememberSaveable { mutableStateOf(state.settings.logLevel) }
+    var resetArmed by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(
+        state.settings.mtu,
+        state.settings.dns,
+        state.settings.ipv6,
+        state.settings.allowLan,
+        state.settings.autoConnect,
+        state.settings.pingMethod,
+        state.settings.pingOnLaunch,
+        state.settings.tunStack,
+        state.settings.strictRoute,
+        state.settings.routingPreset,
+        state.settings.bypassDomains,
+        state.settings.bypassIps,
+        state.settings.logLevel,
+    ) {
+        mtu = state.settings.mtu.toString()
+        dns = state.settings.dns
+        ipv6 = state.settings.ipv6
+        allowLan = state.settings.allowLan
+        autoConnect = state.settings.autoConnect
+        pingMethod = state.settings.pingMethod
+        pingOnLaunch = state.settings.pingOnLaunch
+        tunStack = state.settings.tunStack
+        strictRoute = state.settings.strictRoute
+        routingPreset = state.settings.routingPreset
+        bypassDomains = state.settings.bypassDomains
+        bypassIps = state.settings.bypassIps
+        logLevel = state.settings.logLevel
+    }
+
+    fun draft(): AppSettings = state.settings.copy(
+        mtu = mtu.toIntOrNull() ?: state.settings.mtu,
+        dns = dns.trim(),
+        ipv6 = ipv6,
+        allowLan = allowLan,
+        autoConnect = autoConnect,
+        pingMethod = pingMethod,
+        pingOnLaunch = pingOnLaunch,
+        tunStack = tunStack,
+        strictRoute = strictRoute,
+        routingPreset = routingPreset,
+        bypassDomains = bypassDomains.trim(),
+        bypassIps = bypassIps.trim(),
+        logLevel = logLevel,
+    )
 
     Column(
         modifier = Modifier
@@ -79,36 +172,120 @@ fun SettingsScreen(
         ScreenHeader(
             eyebrow = "конфигурация",
             title = "Настройки",
-            subtitle = "Параметры соединения применяются после переподключения VPN.",
+            subtitle = "Базовые и экспертные параметры VPN. Изменения применяются после сохранения.",
+            actions = {
+                IconButton(onOpenSearch) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Поиск", tint = QberDim)
+                }
+            },
         )
 
         QCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Соединение",
-                    color = QberText,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                SectionTitle(
+                    title = "Уровень доступа",
+                    subtitle = "Новичок — безопасные параметры. Эксперт — DNS, TUN и маршрутизация.",
                 )
+                Segmented(
+                    options = listOf(
+                        SettingsLevel.Novice to "Новичок",
+                        SettingsLevel.Expert to "Эксперт",
+                    ),
+                    selected = state.settings.settingsLevel,
+                    onSelect = { level ->
+                        onSave(draft().copy(settingsLevel = level))
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusPill(
+                        if (state.settings.settingsLevel == SettingsLevel.Expert) "expert" else "novice",
+                        QberSecondary,
+                    )
+                    StatusPill(
+                        if (state.vpnStatus == VpnStatus.Connected) "ядро запущено" else "готово",
+                        if (state.vpnStatus == VpnStatus.Connected) QberGreen else QberDim,
+                    )
+                }
+            }
+        }
+
+        QCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("Движок туннеля", "В Android используется sing-box через libbox")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .background(QberPrimary.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Memory, null, tint = QberSecondary)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("sing-box 1.12.25", color = QberText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "VLESS · VMess · Trojan · Hysteria2 · TUIC · Shadowsocks",
+                            color = QberDim,
+                            fontSize = 8.5.sp,
+                        )
+                    }
+                }
+                Text(
+                    "Xray и mihomo недоступны в этой сборке: Android-ядро — libbox. " +
+                        "Формат подписки должен быть sing-box JSON.",
+                    color = QberDim,
+                    fontSize = 9.sp,
+                    lineHeight = 13.sp,
+                )
+            }
+        }
+
+        QCard {
+            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                SectionTitle("Соединение", "MTU, DNS, IPv6 и поведение при запуске")
                 OutlinedTextField(
                     value = mtu,
                     onValueChange = { mtu = it.filter(Char::isDigit).take(4) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("MTU (1200–9000)", fontSize = 11.sp) },
+                    label = { Text("MTU (1200–9000)", fontSize = 10.sp) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = settingsFieldColors(),
                 )
+
+                Text("DNS", color = QberDim, fontSize = 9.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    dnsPresets.forEach { (label, value) ->
+                        FilterChip(
+                            text = label,
+                            selected = dns == value,
+                            onClick = { dns = value },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = dns,
                     onValueChange = { dns = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("DNS override (пусто — из подписки)", fontSize = 11.sp) },
-                    placeholder = { Text("https://1.1.1.1/dns-query", fontSize = 11.sp) },
+                    label = { Text("Свой DNS (DoH/DoT/IP)", fontSize = 10.sp) },
+                    placeholder = { Text("https://1.1.1.1/dns-query", fontSize = 10.sp) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = settingsFieldColors(),
                 )
+                if (dns.isNotBlank() && !dns.contains("://") && !dns.contains('.')) {
+                    Text(
+                        "Проверьте адрес DNS: нужен IP, хост или URL с http(s)/tls/quic.",
+                        color = QberAmber,
+                        fontSize = 8.5.sp,
+                    )
+                }
+
                 ToggleRow(
                     title = "IPv6",
                     subtitle = "Добавлять IPv6-адрес и маршрут в TUN",
@@ -116,71 +293,228 @@ fun SettingsScreen(
                     onChange = { ipv6 = it },
                 )
                 ToggleRow(
-                    title = "Разрешить обход VPN",
-                    subtitle = "Полезно для локальной сети и отладки",
+                    title = "Обход локальной сети",
+                    subtitle = "Не заворачивать 10/8, 172.16/12, 192.168/16 в туннель",
                     checked = allowLan,
                     onChange = { allowLan = it },
                 )
                 ToggleRow(
                     title = "Автоподключение",
-                    subtitle = "Подключаться при запуске приложения",
+                    subtitle = "Подключать VPN при запуске приложения",
                     checked = autoConnect,
                     onChange = { autoConnect = it },
                 )
-                Button(
-                    onClick = {
-                        onSave(
-                            state.settings.copy(
-                                mtu = mtu.toIntOrNull() ?: state.settings.mtu,
-                                dns = dns.trim(),
-                                ipv6 = ipv6,
-                                allowLan = allowLan,
-                                autoConnect = autoConnect,
-                            ),
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = QberPrimary,
-                        contentColor = Color.White,
+
+                Text("Метод пинга", color = QberDim, fontSize = 9.sp)
+                Segmented(
+                    options = listOf(
+                        PingMethod.Icmp to "ICMP",
+                        PingMethod.Tcp to "TCP",
                     ),
-                ) {
-                    Icon(Icons.Rounded.Save, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Сохранить", fontWeight = FontWeight.SemiBold)
-                }
+                    selected = pingMethod,
+                    onSelect = { pingMethod = it },
+                )
+                ToggleRow(
+                    title = "Пинг при запуске",
+                    subtitle = "Проверять все серверы после входа",
+                    checked = pingOnLaunch,
+                    onChange = { pingOnLaunch = it },
+                )
+
+                SaveButton(onClick = { onSave(draft()) })
             }
         }
 
         SplitTunnelCard(
-            mode = state.settings.splitMode,
-            selectedCount = state.settings.splitApps.size,
+            settings = state.settings,
             onModeChange = onSplitModeChange,
             onOpenApps = onOpenSplitApps,
         )
 
+        if (state.settings.settingsLevel == SettingsLevel.Expert) {
+            QCard {
+                Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    SectionTitle("TUN и логи", "Экспертные параметры ядра")
+                    Text("Стек TUN", color = QberDim, fontSize = 9.sp)
+                    Segmented(
+                        options = listOf(
+                            TunStack.Mixed to "mixed",
+                            TunStack.System to "system",
+                            TunStack.Gvisor to "gvisor",
+                        ),
+                        selected = tunStack,
+                        onSelect = { tunStack = it },
+                    )
+                    ToggleRow(
+                        title = "Strict route",
+                        subtitle = "Не выпускать трафик мимо TUN",
+                        checked = strictRoute,
+                        onChange = { strictRoute = it },
+                    )
+                    Text("Уровень логов", color = QberDim, fontSize = 9.sp)
+                    Segmented(
+                        options = LogLevel.entries.map { it to it.name.lowercase() },
+                        selected = logLevel,
+                        onSelect = { logLevel = it },
+                    )
+                }
+            }
+
+            QCard {
+                Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    SectionTitle("Маршрутизация", "Пресеты Happ-подобной маршрутизации")
+                    Segmented(
+                        options = listOf(
+                            RoutingPreset.Global to "Весь трафик через VPN",
+                            RoutingPreset.RuDirect to "RU напрямую",
+                        ),
+                        selected = routingPreset,
+                        onSelect = { routingPreset = it },
+                    )
+                    Text(
+                        if (routingPreset == RoutingPreset.RuDirect) {
+                            "Домены .ru/.su/.рф идут напрямую, остальное — через VPN."
+                        } else {
+                            "Весь трафик идёт через выбранный сервер."
+                        },
+                        color = QberDim,
+                        fontSize = 9.sp,
+                        lineHeight = 13.sp,
+                    )
+                    OutlinedTextField(
+                        value = bypassDomains,
+                        onValueChange = { bypassDomains = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Домены напрямую", fontSize = 10.sp) },
+                        placeholder = { Text("example.org\nanother.site", fontSize = 10.sp) },
+                        minLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = settingsFieldColors(),
+                    )
+                    OutlinedTextField(
+                        value = bypassIps,
+                        onValueChange = { bypassIps = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("IP / CIDR напрямую", fontSize = 10.sp) },
+                        placeholder = { Text("203.0.113.0/24\n10.0.0.0/8", fontSize = 10.sp) },
+                        minLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = settingsFieldColors(),
+                    )
+                    Text(
+                        "Правила применяются к следующему подключению. " +
+                            "Ошибочные значения могут оставить без сети.",
+                        color = QberAmber,
+                        fontSize = 8.5.sp,
+                        lineHeight = 12.sp,
+                    )
+                    SaveButton(onClick = { onSave(draft()) })
+                }
+            }
+        }
+
+        QCard {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                SectionTitle("Kill switch", "Системная защита Android")
+                Text(
+                    "В Android это «Always-on VPN» + «Block connections without VPN». " +
+                        "Включите оба пункта для QberNet в системных настройках VPN — " +
+                        "при падении туннеля интернет будет заблокирован.",
+                    color = QberDim,
+                    fontSize = 9.sp,
+                    lineHeight = 13.sp,
+                )
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_VPN_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Icon(Icons.Rounded.VerifiedUser, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Открыть настройки VPN Android", fontSize = 10.sp)
+                }
+            }
+        }
+
+        QCard {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                SectionTitle("Сервис", "Обновления, поиск и сброс")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onCheckUpdates) {
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Обновления", fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onOpenSearch) {
+                        Icon(Icons.Rounded.Search, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Поиск и команды", fontSize = 10.sp)
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        if (!resetArmed) {
+                            resetArmed = true
+                        } else {
+                            resetArmed = false
+                            onReset()
+                        }
+                    },
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteSweep,
+                        null,
+                        tint = if (resetArmed) QberRed else QberDim,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (resetArmed) "Подтвердить сброс" else "Сбросить настройки",
+                        color = if (resetArmed) QberRed else QberDim,
+                        fontSize = 10.sp,
+                    )
+                }
+                if (resetArmed) {
+                    Text(
+                        "Повторное нажатие вернёт MTU, DNS, IPv6, TUN, маршрутизацию и пинг к значениям по умолчанию.",
+                        color = QberAmber,
+                        fontSize = 8.5.sp,
+                        lineHeight = 12.sp,
+                    )
+                }
+            }
+        }
+
         QCard {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(
-                    "Аккаунт",
-                    color = QberText,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                SectionTitle("Аккаунт", "Сессия и сервер")
+                KeyValueRow("Email", state.email.ifBlank { "—" })
+                KeyValueRow("Сервер API", state.settings.serverUrl)
+                KeyValueRow("Версия", state.version)
+                KeyValueRow("Платформа", "Android · sing-box")
+                KeyValueRow(
+                    "HWID",
+                    state.hwid.take(8).ifBlank { "—" } + "…",
                 )
-                InfoRow("Email", state.email.ifBlank { "—" })
-                InfoRow("Сервер API", state.settings.serverUrl)
-                InfoRow("Версия", state.version)
-                InfoRow("Платформа", "Android")
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(QberRed.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .clickable(onClick = onLogout),
+                        .clickable(onClick = onLogout)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Logout, null, tint = QberRed)
@@ -190,153 +524,132 @@ fun SettingsScreen(
             }
         }
 
-        Button(
-            onClick = onCheckUpdates,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = QberSurfaceHigh,
-                contentColor = QberText,
-            ),
+                .background(QberSurfaceHigh.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Refresh, null)
-            Spacer(Modifier.width(6.dp))
-            Text("Проверить обновления", fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Rounded.Info, null, tint = QberDim)
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "QberNet Android ${state.version}",
+                    color = QberText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Отдельный репозиторий Qberrion/QberNet-Android · GPL-компоненты в notices",
+                    color = QberDim,
+                    fontSize = 8.sp,
+                )
+            }
+            IconButton(onClick = onCheckUpdates) {
+                Icon(Icons.Rounded.OpenInNew, null, tint = QberDim, modifier = Modifier.size(16.dp))
+            }
         }
 
         Text(
-            text = "QberNet Mobile использует тот же API и модели подписки, что и кабинет " +
-                "QberNet. Android-клиент обновляется отдельно от Windows-версии.",
+            text = "Параметры соединения применяются после переподключения VPN. " +
+                "Split tunneling и метод пинга сохраняются сразу.",
             color = QberDim,
-            fontSize = 9.5.sp,
-            lineHeight = 14.sp,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            fontSize = 9.sp,
+            lineHeight = 13.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
         )
     }
 }
 
 @Composable
+private fun SaveButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(46.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = QberPrimary,
+            contentColor = Color.White,
+        ),
+    ) {
+        Icon(Icons.Rounded.Save, null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Сохранить", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun SplitTunnelCard(
-    mode: SplitMode,
-    selectedCount: Int,
+    settings: AppSettings,
     onModeChange: (SplitMode) -> Unit,
     onOpenApps: () -> Unit,
 ) {
     QCard {
-        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Раздельное туннелирование",
-                    color = QberText,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                if (mode != SplitMode.Off) {
-                    Text(
-                        "$selectedCount",
-                        color = QberSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            Text(
-                "Какие приложения используют VPN. Сам QberNet всегда остаётся вне туннеля, " +
-                    "чтобы аккаунт и подписка работали стабильно.",
-                color = QberDim,
-                fontSize = 9.5.sp,
-                lineHeight = 14.sp,
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionTitle(
+                title = "Раздельное туннелирование",
+                subtitle = "Какие приложения используют VPN",
             )
-
-            SplitModeSelector(mode = mode, onChange = onModeChange)
-
             Text(
-                text = when (mode) {
+                "Сам QberNet всегда остаётся вне туннеля, чтобы аккаунт и подписка работали стабильно.",
+                color = QberDim,
+                fontSize = 9.sp,
+                lineHeight = 13.sp,
+            )
+            Segmented(
+                options = listOf(
+                    SplitMode.Off to "Выкл",
+                    SplitMode.Exclude to "Исключить",
+                    SplitMode.Include to "Только",
+                ),
+                selected = settings.splitMode,
+                onSelect = onModeChange,
+            )
+            Text(
+                when (settings.splitMode) {
                     SplitMode.Off -> "Все приложения идут через VPN."
                     SplitMode.Exclude -> "Выбранные приложения идут напрямую, остальные — через VPN."
                     SplitMode.Include -> "Через VPN идут только выбранные приложения."
                 },
                 color = QberDim,
-                fontSize = 9.5.sp,
-                lineHeight = 14.sp,
+                fontSize = 9.sp,
             )
-
-            if (mode != SplitMode.Off) {
+            if (settings.splitMode != SplitMode.Off) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(QberSurfaceHigh.copy(alpha = 0.6f))
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(QberSurfaceHigh.copy(alpha = 0.55f))
                         .clickable(onClick = onOpenApps)
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                        .padding(horizontal = 11.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Apps, null, tint = QberSecondary)
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(9.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Приложения", color = QberText, fontSize = 12.sp)
+                        Text("Приложения", color = QberText, fontSize = 11.5.sp)
                         Text(
-                            if (selectedCount == 0) {
+                            if (settings.splitApps.isEmpty()) {
                                 "Ничего не выбрано"
                             } else {
-                                "$selectedCount выбрано"
+                                "${settings.splitApps.size} выбрано"
                             },
                             color = QberDim,
-                            fontSize = 9.5.sp,
+                            fontSize = 9.sp,
                         )
                     }
                     Icon(Icons.Rounded.ChevronRight, null, tint = QberDim)
                 }
-
-                if (mode == SplitMode.Include && selectedCount == 0) {
+                if (settings.splitMode == SplitMode.Include && settings.splitApps.isEmpty()) {
                     Text(
-                        text = "Выберите хотя бы одно приложение: пока список пуст, " +
-                            "VPN охватывает только сам QberNet.",
+                        "Выберите хотя бы одно приложение: пока список пуст, VPN охватывает только сам QberNet.",
                         color = QberAmber,
-                        fontSize = 9.5.sp,
-                        lineHeight = 14.sp,
+                        fontSize = 8.5.sp,
+                        lineHeight = 12.sp,
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SplitModeSelector(
-    mode: SplitMode,
-    onChange: (SplitMode) -> Unit,
-) {
-    val options = listOf(
-        SplitMode.Off to "Выкл",
-        SplitMode.Exclude to "Исключить",
-        SplitMode.Include to "Только",
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(QberSurfaceHigh.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEach { (option, label) ->
-            val active = option == mode
-            Text(
-                text = label,
-                color = if (active) Color.White else QberDim,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (active) QberPrimary else Color.Transparent)
-                    .clickable { onChange(option) }
-                    .padding(vertical = 9.dp),
-            )
         }
     }
 }
@@ -353,8 +666,8 @@ private fun ToggleRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = QberText, fontSize = 12.sp)
-            Text(subtitle, color = QberDim, fontSize = 9.5.sp, lineHeight = 13.sp)
+            Text(title, color = QberText, fontSize = 11.5.sp)
+            Text(subtitle, color = QberDim, fontSize = 9.sp, lineHeight = 12.sp)
         }
         Switch(
             checked = checked,
@@ -366,14 +679,6 @@ private fun ToggleRow(
                 uncheckedTrackColor = QberSurfaceHigh,
             ),
         )
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Text(label, color = QberDim, fontSize = 10.sp, modifier = Modifier.weight(0.8f))
-        Text(value, color = QberText, fontSize = 10.sp, modifier = Modifier.weight(1.6f))
     }
 }
 

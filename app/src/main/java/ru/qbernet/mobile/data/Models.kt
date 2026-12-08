@@ -7,6 +7,10 @@ const val DEFAULT_SERVER_URL = "https://cabinet.qbernet.ru/api"
 data class TokenResponse(
     val accessToken: String,
     val refreshToken: String?,
+    val userName: String = "",
+    val referralCode: String = "",
+    val balanceRubles: Double = 0.0,
+    val balanceKopeks: Long = 0L,
 )
 
 data class SubscriptionInfo(
@@ -18,6 +22,15 @@ data class SubscriptionInfo(
     val deviceLimit: Int,
     val subscriptionUrl: String,
     val isActive: Boolean,
+    val plan: String = "QberNet",
+    val expiresAt: String = "",
+    val timeLeft: String = "",
+    val isExpired: Boolean = false,
+    val isLimited: Boolean = false,
+    val isTrial: Boolean = false,
+    val autopayEnabled: Boolean = false,
+    val autopayDaysBefore: Int = 3,
+    val requiresTariffSelection: Boolean = false,
 )
 
 data class ServerInfo(
@@ -28,6 +41,8 @@ data class ServerInfo(
     val port: Int,
     val network: String,
     val pingMs: Int? = null,
+    val favorite: Boolean = false,
+    val recent: Boolean = false,
 )
 
 data class BalanceInfo(
@@ -41,6 +56,13 @@ data class TransactionInfo(
     val type: String,
     val description: String,
     val createdAt: String,
+    val kind: String = "",
+)
+
+data class PaymentOptionInfo(
+    val id: String,
+    val name: String,
+    val description: String,
 )
 
 data class PaymentMethodInfo(
@@ -49,6 +71,14 @@ data class PaymentMethodInfo(
     val minKopeks: Int,
     val maxKopeks: Int,
     val quickAmounts: List<Int>,
+    val description: String = "",
+    val options: List<PaymentOptionInfo> = emptyList(),
+)
+
+data class TransactionPage(
+    val page: Int,
+    val pages: Int,
+    val total: Int,
 )
 
 enum class SplitMode {
@@ -57,10 +87,54 @@ enum class SplitMode {
     Include,
 }
 
+enum class PingMethod {
+    Icmp,
+    Tcp,
+}
+
+enum class TunStack(val value: String) {
+    Mixed("mixed"),
+    System("system"),
+    Gvisor("gvisor"),
+}
+
+enum class RoutingPreset {
+    Global,
+    RuDirect,
+}
+
+enum class SettingsLevel {
+    Novice,
+    Expert,
+}
+
+enum class LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+enum class SubscriptionSource {
+    Bedolaga,
+    Url,
+    File,
+}
+
 data class AppEntry(
     val packageName: String,
     val label: String,
     val system: Boolean,
+)
+
+data class SubscriptionSourceInfo(
+    val id: String,
+    val name: String,
+    val source: SubscriptionSource,
+    val url: String?,
+    val format: String,
+    val serverCount: Int,
+    val updatedAt: Long,
 )
 
 data class AppSettings(
@@ -73,6 +147,62 @@ data class AppSettings(
     val selectedServerId: String? = null,
     val splitMode: SplitMode = SplitMode.Off,
     val splitApps: Set<String> = emptySet(),
+    val pingMethod: PingMethod = PingMethod.Icmp,
+    val pingOnLaunch: Boolean = true,
+    val tunStack: TunStack = TunStack.Mixed,
+    val strictRoute: Boolean = true,
+    val dnsLeakProtection: Boolean = true,
+    val bypassDomains: String = "",
+    val bypassIps: String = "",
+    val routingPreset: RoutingPreset = RoutingPreset.Global,
+    val settingsLevel: SettingsLevel = SettingsLevel.Novice,
+    val notifications: Boolean = true,
+    val logLevel: LogLevel = LogLevel.Info,
+)
+
+data class NetworkStats(
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val downMbps: Float = 0f,
+    val upMbps: Float = 0f,
+    val downHistory: List<Float> = emptyList(),
+    val upHistory: List<Float> = emptyList(),
+    val active: Boolean = false,
+)
+
+data class ConnectionSession(
+    val id: String,
+    val startedAt: Long,
+    val endedAt: Long? = null,
+    val serverName: String,
+    val protocol: String,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+)
+
+data class DnsEntry(
+    val interfaceName: String,
+    val servers: List<String>,
+)
+
+data class DiagnosticsInfo(
+    val ip: String? = null,
+    val country: String? = null,
+    val countryCode: String? = null,
+    val city: String? = null,
+    val provider: String? = null,
+    val ipv6: String? = null,
+    val systemDns: List<DnsEntry> = emptyList(),
+    val checkedAt: Long = 0L,
+)
+
+data class PingSummary(
+    val samples: List<Int?> = emptyList(),
+    val min: Int? = null,
+    val average: Int? = null,
+    val max: Int? = null,
+    val jitter: Int? = null,
+    val lossPercent: Int = 0,
 )
 
 data class SubscriptionSnapshot(
@@ -85,6 +215,8 @@ data class UiState(
     val booting: Boolean = true,
     val authed: Boolean = false,
     val email: String = "",
+    val userName: String = "",
+    val referralCode: String = "",
     val loginBusy: Boolean = false,
     val loginError: String? = null,
     val syncing: Boolean = false,
@@ -93,6 +225,9 @@ data class UiState(
     val selectedServerId: String? = null,
     val balance: BalanceInfo? = null,
     val transactions: List<TransactionInfo> = emptyList(),
+    val transactionPage: Int = 1,
+    val transactionPages: Int = 1,
+    val transactionTotal: Int = 0,
     val paymentMethods: List<PaymentMethodInfo> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val vpnStatus: VpnStatus = VpnStatus.Stopped,
@@ -101,6 +236,21 @@ data class UiState(
     val installedApps: List<AppEntry> = emptyList(),
     val appsLoading: Boolean = false,
     val appsLoaded: Boolean = false,
+    val serversPinging: Boolean = false,
+    val hwid: String = "",
+    val network: NetworkStats = NetworkStats(),
+    val sessions: List<ConnectionSession> = emptyList(),
+    val favorites: Set<String> = emptySet(),
+    val recentServers: List<String> = emptyList(),
+    val subscriptions: List<SubscriptionSourceInfo> = emptyList(),
+    val activeSubscriptionId: String = SUBSCRIPTION_BEDOLAGA,
+    val diagnostics: DiagnosticsInfo? = null,
+    val diagnosticsBusy: Boolean = false,
+    val pingSummary: PingSummary = PingSummary(),
+    val pingBusy: Boolean = false,
+    val topupBusy: Boolean = false,
     val notice: String? = null,
-    val version: String = "0.3.1",
+    val version: String = "0.4.0",
 )
+
+const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

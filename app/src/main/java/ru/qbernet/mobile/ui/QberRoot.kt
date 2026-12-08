@@ -11,8 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -32,7 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -40,11 +40,15 @@ import androidx.navigation.compose.rememberNavController
 import ru.qbernet.mobile.ui.components.LogoBadge
 import ru.qbernet.mobile.ui.screens.AccountScreen
 import ru.qbernet.mobile.ui.screens.AppPickerScreen
+import ru.qbernet.mobile.ui.screens.CommandPaletteScreen
+import ru.qbernet.mobile.ui.screens.DiagnosticsScreen
 import ru.qbernet.mobile.ui.screens.HomeScreen
 import ru.qbernet.mobile.ui.screens.LoginScreen
 import ru.qbernet.mobile.ui.screens.LogsScreen
+import ru.qbernet.mobile.ui.screens.MoreScreen
 import ru.qbernet.mobile.ui.screens.ServersScreen
 import ru.qbernet.mobile.ui.screens.SettingsScreen
+import ru.qbernet.mobile.ui.screens.SubscriptionsScreen
 import ru.qbernet.mobile.ui.theme.QberBackground
 import ru.qbernet.mobile.ui.theme.QberDim
 import ru.qbernet.mobile.ui.theme.QberPrimary
@@ -61,10 +65,12 @@ private data class Tab(
 private val tabs = listOf(
     Tab("home", "Главная", Icons.Rounded.Home),
     Tab("servers", "Серверы", Icons.Rounded.Dns),
+    Tab("subscriptions", "Подписки", Icons.Rounded.Layers),
     Tab("account", "Аккаунт", Icons.Rounded.AccountBalanceWallet),
-    Tab("settings", "Настройки", Icons.Rounded.Settings),
-    Tab("logs", "Логи", Icons.Rounded.Terminal),
+    Tab("more", "Ещё", Icons.Rounded.MoreHoriz),
 )
+
+private val tabRoutes = tabs.map { it.route }.toSet()
 
 @Composable
 fun QberRoot(viewModel: AppViewModel) {
@@ -103,6 +109,7 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
     val snackbarHostState = remember { SnackbarHostState() }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
+    val activeTab = if (route in tabRoutes) route else "more"
 
     LaunchedEffect(state.notice) {
         val notice = state.notice
@@ -119,16 +126,8 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
             NavigationBar(containerColor = QberSurface) {
                 tabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = route == tab.route,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        selected = activeTab == tab.route,
+                        onClick = { navigateTab(navController, tab.route) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label, fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(
@@ -155,27 +154,61 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                     onDisconnect = viewModel::disconnectVpn,
                     onRefresh = viewModel::refresh,
                     onPrepareVpn = viewModel::prepareVpn,
-                    onOpenServers = { navController.navigate("servers") },
-                    onOpenAccount = { navController.navigate("account") },
+                    onSmartConnect = viewModel::smartConnect,
+                    onOpenServers = { navigateTab(navController, "servers") },
+                    onOpenSubscriptions = { navigateTab(navController, "subscriptions") },
+                    onOpenAccount = { navigateTab(navController, "account") },
+                    onOpenDiagnostics = { navController.navigate("diagnostics") },
                     onOpenLogs = { navController.navigate("logs") },
+                    onOpenSettings = { navController.navigate("settings") },
+                    onOpenSearch = { navController.navigate("search") },
                 )
             }
             composable("servers") {
                 ServersScreen(
-                    servers = state.servers,
-                    selectedServerId = state.selectedServerId,
+                    state = state,
                     onSelect = viewModel::selectServer,
-                    onRefreshPing = viewModel::pingServers,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onPingAll = viewModel::pingServers,
+                    onSmartConnect = viewModel::smartConnect,
+                    onConnect = viewModel::connectVpn,
+                    onPrepareVpn = viewModel::prepareVpn,
+                )
+            }
+            composable("subscriptions") {
+                SubscriptionsScreen(
+                    state = state,
+                    onActivate = viewModel::activateSubscription,
+                    onDelete = viewModel::deleteSubscription,
+                    onRefreshSource = viewModel::refreshSubscription,
+                    onImportUrl = viewModel::importSubscription,
+                    onImportContent = viewModel::importSubscriptionContent,
+                    onSync = viewModel::refresh,
+                    onOpenAccount = { navigateTab(navController, "account") },
                 )
             }
             composable("account") {
                 AccountScreen(
-                    balance = state.balance,
-                    subscription = state.subscription,
-                    transactions = state.transactions,
-                    paymentMethods = state.paymentMethods,
+                    state = state,
                     onRefresh = viewModel::refresh,
-                    onTopUp = viewModel::topUp,
+                    onTopUp = { amount, method, option ->
+                        viewModel.topUp(amount, method, option)
+                    },
+                    onLoadMoreTransactions = viewModel::loadMoreTransactions,
+                    onLogout = viewModel::logout,
+                )
+            }
+            composable("more") {
+                MoreScreen(
+                    state = state,
+                    onOpenAccount = { navigateTab(navController, "account") },
+                    onOpenSubscriptions = { navigateTab(navController, "subscriptions") },
+                    onOpenSettings = { navController.navigate("settings") },
+                    onOpenDiagnostics = { navController.navigate("diagnostics") },
+                    onOpenLogs = { navController.navigate("logs") },
+                    onOpenSearch = { navController.navigate("search") },
+                    onCheckUpdates = viewModel::checkForUpdates,
+                    onLogout = viewModel::logout,
                 )
             }
             composable("settings") {
@@ -186,6 +219,43 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                     onCheckUpdates = viewModel::checkForUpdates,
                     onSplitModeChange = viewModel::setSplitMode,
                     onOpenSplitApps = { navController.navigate("split-apps") },
+                    onReset = viewModel::resetSettings,
+                    onOpenSearch = { navController.navigate("search") },
+                )
+            }
+            composable("diagnostics") {
+                DiagnosticsScreen(
+                    state = state,
+                    onCheck = viewModel::checkDiagnostics,
+                    onMeasurePing = viewModel::measurePingSummary,
+                )
+            }
+            composable("logs") {
+                LogsScreen()
+            }
+            composable("search") {
+                CommandPaletteScreen(
+                    state = state,
+                    onClose = { navController.popBackStack() },
+                    onNavigate = { target ->
+                        if (target in tabRoutes) {
+                            navigateTab(navController, target)
+                        } else {
+                            navController.navigate(target) {
+                                popUpTo("home") { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    onConnect = viewModel::connectVpn,
+                    onDisconnect = viewModel::disconnectVpn,
+                    onSmartConnect = viewModel::smartConnect,
+                    onPrepareVpn = viewModel::prepareVpn,
+                    onRefresh = viewModel::refresh,
+                    onPingAll = viewModel::pingServers,
+                    onCheckUpdates = viewModel::checkForUpdates,
+                    onLogout = viewModel::logout,
+                    onSelectServer = viewModel::selectServer,
                 )
             }
             composable("split-apps") {
@@ -202,9 +272,13 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable("logs") {
-                LogsScreen()
-            }
         }
+    }
+}
+
+private fun navigateTab(navController: NavHostController, route: String) {
+    navController.navigate(route) {
+        popUpTo("home") { inclusive = false }
+        launchSingleTop = true
     }
 }

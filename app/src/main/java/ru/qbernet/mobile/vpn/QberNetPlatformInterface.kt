@@ -136,7 +136,7 @@ class QberNetPlatformInterface(
     override fun useProcFS(): Boolean = true
 
     override fun writeLog(line: String) {
-        if (line.isNotBlank()) LogStore.add(line)
+        if (line.isNotBlank()) LogStore.addCore(line)
     }
 
     private class StringArray(
