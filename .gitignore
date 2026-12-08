@@ -8,6 +8,9 @@ captures/
 # Native core (downloaded by scripts/fetch-libbox.ps1)
 app/libs/libbox.aar
 
+# Release artifacts
+dist/
+
 # Signing / secrets
 .secrets/
 *.jks
