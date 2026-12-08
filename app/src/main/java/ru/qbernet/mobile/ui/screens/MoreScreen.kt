@@ -208,7 +208,7 @@ fun MoreScreen(
                 )
                 KeyValueRow(
                     "Ядро",
-                    "Xray-core 26.12 · TUN ${state.settings.tunStack.value}",
+                    "Xray-core 26.12 · MTU ${state.settings.mtu}",
                 )
                 KeyValueRow("Сессий в истории", state.sessions.size.toString())
                 TextButton(onClick = onOpenSettings) {

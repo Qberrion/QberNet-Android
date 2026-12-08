@@ -480,23 +480,7 @@ fun SettingsScreen(
         if (state.settings.settingsLevel == SettingsLevel.Expert) {
             QCard {
                 Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    SectionTitle("TUN и логи", "Экспертные параметры ядра")
-                    Text("Стек TUN", color = QberDim, fontSize = 9.sp)
-                    Segmented(
-                        options = listOf(
-                            TunStack.Mixed to "mixed",
-                            TunStack.System to "system",
-                            TunStack.Gvisor to "gvisor",
-                        ),
-                        selected = tunStack,
-                        onSelect = { tunStack = it },
-                    )
-                    ToggleRow(
-                        title = "Strict route",
-                        subtitle = "Не выпускать трафик мимо TUN",
-                        checked = strictRoute,
-                        onChange = { strictRoute = it },
-                    )
+                    SectionTitle("Логи и DNS", "Экспертные параметры Xray-core")
                     Text("Уровень логов", color = QberDim, fontSize = 9.sp)
                     Segmented(
                         options = LogLevel.entries.map { it to it.name.lowercase() },

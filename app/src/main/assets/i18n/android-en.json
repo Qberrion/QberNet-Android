@@ -361,5 +361,7 @@
   "Показывать скорость и таймер в шторке": "Show speed and timer in the shade",
   "Автозапуск VPN после загрузки": "VPN autostart after boot",
   "Автозапуск VPN не удался": "VPN autostart failed",
-  "Автозапуск: разрешение VPN не выдано": "Autostart: VPN permission not granted"
+  "Автозапуск: разрешение VPN не выдано": "Autostart: VPN permission not granted",
+  "Логи и DNS": "Logs and DNS",
+  "Экспертные параметры Xray-core": "Expert Xray-core parameters"
 }
