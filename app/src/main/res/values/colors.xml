@@ -1,0 +1,6 @@
+<resources>
+    <color name="qbernet_background">#0B0612</color>
+    <color name="qbernet_surface">#171024</color>
+    <color name="qbernet_primary">#8B5CF6</color>
+    <color name="qbernet_secondary">#38BDF8</color>
+</resources>

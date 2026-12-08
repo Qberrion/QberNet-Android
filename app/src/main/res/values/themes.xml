@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.QberNet" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/qbernet_background</item>
+        <item name="android:colorAccent">@color/qbernet_primary</item>
+        <item name="android:statusBarColor">@color/qbernet_background</item>
+        <item name="android:navigationBarColor">@color/qbernet_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

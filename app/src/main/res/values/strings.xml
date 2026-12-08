@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">QberNet</string>
+    <string name="vpn_channel_name">QberNet VPN</string>
+    <string name="vpn_channel_description">Состояние VPN-подключения QberNet</string>
+    <string name="vpn_notification_title">QberNet</string>
+</resources>

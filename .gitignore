@@ -1,0 +1,27 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+captures/
+
+# Native core (downloaded by scripts/fetch-libbox.ps1)
+app/libs/libbox.aar
+
+# Signing / secrets
+.secrets/
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Logs / temp
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
