@@ -133,6 +133,8 @@ object Translator {
         Regex("Автопереподключение через ([\\d.,]+) с") to "Auto reconnect in \$1 s",
         Regex("Пинг (.+): (\\d+)/(\\d+)(.*)") to "Ping \$1: \$2/\$3\$4",
         Regex("Пинг через прокси: (\\d+)/(\\d+)(.*)") to "Ping via proxy: \$1/\$2\$3",
+        Regex("Проверяем серверы: (\\d+) из (\\d+)") to "Checking servers: \$1 of \$2",
+        Regex("Пингуем (\\d+)/(\\d+)") to "Pinging \$1/\$2",
         Regex("Всего операций: (\\d+)") to "Total operations: \$1",
         Regex("Минимальная сумма — (\\d+) (.+)") to "Minimum amount — \$1 \$2",
         Regex("Логи сохранены: (.+)") to "Logs saved: \$1",

@@ -38,6 +38,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -135,13 +136,20 @@ fun ServersScreen(
     val pings = state.servers.mapNotNull { it.pingMs }
     val bestPing = pings.minOrNull()
     val avgPing = if (pings.isEmpty()) null else pings.average().toInt()
+    val pingTotal = state.servers.size
+    val pingDone = (pingTotal - state.pingingServerIds.size).coerceIn(0, pingTotal)
+    val pingFraction = if (pingTotal == 0) 0f else pingDone.toFloat() / pingTotal
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(18.dp))
         ScreenHeader(
             eyebrow = "локации",
             title = "Серверы",
-            subtitle = "Выберите локацию. Пинг — ${pingMethodLabel(state.settings.pingMethod)}.",
+            subtitle = if (state.serversPinging) {
+                "Проверяем серверы: $pingDone из $pingTotal"
+            } else {
+                "Выберите локацию. Пинг — ${pingMethodLabel(state.settings.pingMethod)}."
+            },
             actions = {
                 IconButton(onClick = onPingAll, enabled = !state.serversPinging) {
                     if (state.serversPinging) {
@@ -157,6 +165,51 @@ fun ServersScreen(
             },
         )
         Spacer(Modifier.height(12.dp))
+
+        if (state.serversPinging) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(QberSecondary.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    color = QberSecondary,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Пинг серверов",
+                            color = QberText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "$pingDone / $pingTotal",
+                            color = QberSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    LinearProgressIndicator(
+                        progress = { pingFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = QberSecondary,
+                        trackColor = QberSurfaceHigh,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MetricCard(
@@ -294,7 +347,11 @@ fun ServersScreen(
                     Icon(Icons.Rounded.Refresh, null, tint = QberDim, modifier = Modifier.size(15.dp))
                 }
                 Spacer(Modifier.width(5.dp))
-                Text("Пинговать все", color = QberText, fontSize = 10.sp)
+                Text(
+                    if (state.serversPinging) "Пингуем $pingDone/$pingTotal" else "Пинговать все",
+                    color = QberText,
+                    fontSize = 10.sp,
+                )
             }
         }
 
@@ -329,6 +386,7 @@ fun ServersScreen(
                         server = server,
                         selected = server.id == state.selectedServerId,
                         connected = connected && server.id == state.selectedServerId,
+                        pinging = server.id in state.pingingServerIds,
                         onClick = { onSelect(server.id) },
                         onFavorite = { onToggleFavorite(server.id) },
                         onDetails = { details = server },
@@ -494,6 +552,7 @@ private fun ServerRow(
     server: ServerInfo,
     selected: Boolean,
     connected: Boolean,
+    pinging: Boolean,
     onClick: () -> Unit,
     onFavorite: () -> Unit,
     onDetails: () -> Unit,
@@ -564,15 +623,32 @@ private fun ServerRow(
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PingBars(server.pingMs)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    formatPing(server.pingMs),
-                    color = pingColor,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            if (pinging) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        color = QberSecondary,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        "пинг…",
+                        color = QberSecondary,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PingBars(server.pingMs)
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        formatPing(server.pingMs),
+                        color = pingColor,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
             Spacer(Modifier.height(3.dp))
             Text(

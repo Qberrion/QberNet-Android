@@ -547,7 +547,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun pingServersInternal() {
         val snapshot = _state.value.servers
         if (snapshot.isEmpty()) return
-        _state.update { it.copy(serversPinging = true) }
+        _state.update {
+            it.copy(
+                serversPinging = true,
+                pingingServerIds = snapshot.map { server -> server.id }.toSet(),
+            )
+        }
         val requestedMethod = settings.pingMethod
         val raw = rawConfig
         val useProxy = requestedMethod == PingMethod.Proxy && !raw.isNullOrBlank()
@@ -586,6 +591,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                                 item
                                             }
                                         },
+                                        pingingServerIds = current.pingingServerIds - server.id,
                                     )
                                 }
                                 server.id to value
@@ -599,7 +605,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     snapshot.map { server ->
                         async(Dispatchers.IO) {
                             semaphore.withPermit {
-                                server.id to pingServer(server, effectiveMethod)
+                                val value = pingServer(server, effectiveMethod)
+                                _state.update { current ->
+                                    current.copy(
+                                        servers = current.servers.map { item ->
+                                            if (item.id == server.id) {
+                                                item.copy(pingMs = value)
+                                            } else {
+                                                item
+                                            }
+                                        },
+                                        pingingServerIds = current.pingingServerIds - server.id,
+                                    )
+                                }
+                                server.id to value
                             }
                         }
                     }.awaitAll().toMap()
@@ -608,6 +627,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { current ->
                 current.copy(
                     serversPinging = false,
+                    pingingServerIds = emptySet(),
                     servers = current.servers.map { server ->
                         server.copy(pingMs = pings[server.id])
                     },
@@ -629,7 +649,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } catch (error: Exception) {
-            _state.update { it.copy(serversPinging = false) }
+            _state.update {
+                it.copy(serversPinging = false, pingingServerIds = emptySet())
+            }
             LogStore.add(
                 "Пинг ($requestedMethod): ${error.message}",
                 LogLevel.Error,

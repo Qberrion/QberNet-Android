@@ -288,6 +288,7 @@ data class UiState(
     val appsLoading: Boolean = false,
     val appsLoaded: Boolean = false,
     val serversPinging: Boolean = false,
+    val pingingServerIds: Set<String> = emptySet(),
     val hwid: String = "",
     val network: NetworkStats = NetworkStats(),
     val sessions: List<ConnectionSession> = emptyList(),
@@ -303,7 +304,7 @@ data class UiState(
     val notice: String? = null,
     val warp: WarpUi = WarpUi(),
     val tunnelKind: TunnelKind = TunnelKind.Server,
-    val version: String = "0.6.0",
+    val version: String = "0.6.1",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

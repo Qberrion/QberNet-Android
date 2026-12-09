@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -48,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import ru.qbernet.mobile.data.AppLanguage
 import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.LogLevel
@@ -1004,18 +1007,36 @@ fun SettingsScreen(
 
 @Composable
 private fun SaveButton(onClick: () -> Unit) {
+    var saved by remember { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+        if (saved) {
+            delay(1800)
+            saved = false
+        }
+    }
     Button(
-        onClick = onClick,
+        onClick = {
+            onClick()
+            saved = true
+        },
         modifier = Modifier.fillMaxWidth().height(46.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = QberPrimary,
+            containerColor = if (saved) QberGreen.copy(alpha = 0.85f) else QberPrimary,
             contentColor = Color.White,
         ),
     ) {
-        Icon(Icons.Rounded.Save, null, modifier = Modifier.size(16.dp))
+        Icon(
+            imageVector = if (saved) Icons.Rounded.Check else Icons.Rounded.Save,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
         Spacer(Modifier.width(6.dp))
-        Text("Сохранить", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (saved) "Сохранено" else "Сохранить",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
