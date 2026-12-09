@@ -131,6 +131,7 @@ enum class SubscriptionSource {
 enum class TunnelKind {
     Server,
     Warp,
+    ByeDpi,
 }
 
 enum class AppLanguage {
@@ -144,6 +145,20 @@ data class WarpUi(
     val endpoint: String = "",
     val address: String = "",
     val busy: Boolean = false,
+)
+
+data class ByeDpiCheck(
+    val title: String,
+    val ok: Boolean? = null,
+    val ms: Int? = null,
+    val detail: String = "",
+)
+
+data class ByeDpiUi(
+    val busy: Boolean = false,
+    val testing: Boolean = false,
+    val checks: List<ByeDpiCheck> = emptyList(),
+    val testedAt: Long = 0L,
 )
 
 data class AppEntry(
@@ -206,6 +221,11 @@ data class AppSettings(
     val dnsStrategy: String = "auto",
     val routingProfiles: String = "",
     val routingActive: String = "",
+    val byeDpiPreset: String = "auto",
+    val byeDpiDomains: String = "",
+    val byeDpiIps: String = "",
+    val byeDpiExclude: String = "",
+    val byeDpiCustomArgs: String = "",
     val warpChain: Boolean = false,
     val language: AppLanguage = AppLanguage.Ru,
     val core: CoreKind = CoreKind.Auto,
@@ -303,8 +323,9 @@ data class UiState(
     val topupBusy: Boolean = false,
     val notice: String? = null,
     val warp: WarpUi = WarpUi(),
+    val byeDpi: ByeDpiUi = ByeDpiUi(),
     val tunnelKind: TunnelKind = TunnelKind.Server,
-    val version: String = "0.6.1",
+    val version: String = "0.7.0",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

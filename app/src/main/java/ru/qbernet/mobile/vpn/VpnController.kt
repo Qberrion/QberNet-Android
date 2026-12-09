@@ -22,6 +22,7 @@ object VpnController {
         config: String,
         engine: VpnEngine = VpnEngine.SingBox,
         serverName: String = "",
+        byeDpi: Boolean = false,
     ) {
         val target = File(context.filesDir, QberNetVpnService.CONFIG_FILE)
         val temp = File(context.filesDir, "${QberNetVpnService.CONFIG_FILE}.tmp")
@@ -35,6 +36,18 @@ object VpnController {
             .edit()
             .putString(KEY_ENGINE, engine.name)
             .putString(KEY_SERVER_NAME, serverName)
+            .putBoolean(KEY_BYEDPI, byeDpi)
+            .apply()
+    }
+
+    fun isByeDpi(context: Context): Boolean =
+        context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BYEDPI, false)
+
+    fun clearByeDpi(context: Context) {
+        context.getSharedPreferences(ENGINE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BYEDPI, false)
             .apply()
     }
 
@@ -71,4 +84,5 @@ object VpnController {
     private const val ENGINE_PREFS = "qbernet_vpn_engine"
     private const val KEY_ENGINE = "engine"
     private const val KEY_SERVER_NAME = "server_name"
+    private const val KEY_BYEDPI = "byedpi"
 }

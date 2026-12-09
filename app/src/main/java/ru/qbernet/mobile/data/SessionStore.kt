@@ -146,6 +146,11 @@ class SessionStore(private val context: Context) {
         dnsStrategy = prefs.getString(KEY_DNS_STRATEGY, "auto") ?: "auto",
         routingProfiles = prefs.getString(KEY_ROUTING_PROFILES, "") ?: "",
         routingActive = prefs.getString(KEY_ROUTING_ACTIVE, "") ?: "",
+        byeDpiPreset = prefs.getString(KEY_BYEDPI_PRESET, "auto") ?: "auto",
+        byeDpiDomains = prefs.getString(KEY_BYEDPI_DOMAINS, "") ?: "",
+        byeDpiIps = prefs.getString(KEY_BYEDPI_IPS, "") ?: "",
+        byeDpiExclude = prefs.getString(KEY_BYEDPI_EXCLUDE, "") ?: "",
+        byeDpiCustomArgs = prefs.getString(KEY_BYEDPI_CUSTOM, "") ?: "",
         warpChain = prefs.getBoolean(KEY_WARP_CHAIN, false),
         language = enumValue(prefs.getString(KEY_LANGUAGE, null), AppLanguage.Ru),
         core = enumValue(prefs.getString(KEY_CORE, null), CoreKind.Auto),
@@ -196,6 +201,11 @@ class SessionStore(private val context: Context) {
             .putString(KEY_DNS_STRATEGY, settings.dnsStrategy)
             .putString(KEY_ROUTING_PROFILES, settings.routingProfiles)
             .putString(KEY_ROUTING_ACTIVE, settings.routingActive)
+            .putString(KEY_BYEDPI_PRESET, settings.byeDpiPreset)
+            .putString(KEY_BYEDPI_DOMAINS, settings.byeDpiDomains)
+            .putString(KEY_BYEDPI_IPS, settings.byeDpiIps)
+            .putString(KEY_BYEDPI_EXCLUDE, settings.byeDpiExclude)
+            .putString(KEY_BYEDPI_CUSTOM, settings.byeDpiCustomArgs)
             .putBoolean(KEY_WARP_CHAIN, settings.warpChain)
             .putString(KEY_LANGUAGE, settings.language.name)
             .putString(KEY_CORE, settings.core.name)
@@ -318,6 +328,11 @@ class SessionStore(private val context: Context) {
         const val KEY_DNS_STRATEGY = "dns_strategy"
         const val KEY_ROUTING_PROFILES = "routing_profiles"
         const val KEY_ROUTING_ACTIVE = "routing_active"
+        const val KEY_BYEDPI_PRESET = "byedpi_preset"
+        const val KEY_BYEDPI_DOMAINS = "byedpi_domains"
+        const val KEY_BYEDPI_IPS = "byedpi_ips"
+        const val KEY_BYEDPI_EXCLUDE = "byedpi_exclude"
+        const val KEY_BYEDPI_CUSTOM = "byedpi_custom"
         const val KEY_WARP_CHAIN = "warp_chain"
         const val KEY_LANGUAGE = "language"
         const val KEY_CORE = "core"

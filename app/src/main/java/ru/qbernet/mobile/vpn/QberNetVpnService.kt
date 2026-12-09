@@ -14,6 +14,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import ru.qbernet.mobile.MainActivity
 import ru.qbernet.mobile.R
+import ru.qbernet.mobile.byedpi.ByeDpiEngine
 import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.LogStore
 import ru.qbernet.mobile.data.SessionStore
@@ -126,7 +127,7 @@ class QberNetVpnService : VpnService() {
         builder.addAddress("172.19.0.1", 30)
         builder.addRoute("0.0.0.0", 0)
         builder.addDnsServer("1.1.1.1")
-        if (settings.ipv6) {
+        if (settings.ipv6 && !VpnController.isByeDpi(this)) {
             builder.addAddress("fdfe:dcba:9876::1", 126)
             runCatching { builder.addRoute("::", 0) }
         }
@@ -160,6 +161,8 @@ class QberNetVpnService : VpnService() {
         runCatching { XrayEngine.stop() }
         xrayRunning = false
         connectedAt = 0L
+        runCatching { ByeDpiEngine.stop() }
+        VpnController.clearByeDpi(this)
         runCatching { tunInterface?.close() }
         tunInterface = null
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }

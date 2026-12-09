@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -74,6 +75,7 @@ fun MoreScreen(
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenByeDpi: () -> Unit,
     onOpenSearch: () -> Unit,
     onCheckUpdates: () -> Unit,
     onLogout: () -> Unit,
@@ -167,6 +169,18 @@ fun MoreScreen(
                 title = "Диагностика",
                 subtitle = "IP, DNS, утечки и 5 проб пинга",
                 onClick = onOpenDiagnostics,
+            )
+            MoreTile(
+                icon = Icons.Rounded.LocalFireDepartment,
+                title = "Обход DPI",
+                subtitle = if (state.tunnelKind == ru.qbernet.mobile.data.TunnelKind.ByeDpi &&
+                    state.vpnStatus == VpnStatus.Connected
+                ) {
+                    "ByeDPI включён"
+                } else {
+                    "ByeDPI · без VPN-сервера"
+                },
+                onClick = onOpenByeDpi,
             )
             MoreTile(
                 icon = Icons.Rounded.Terminal,

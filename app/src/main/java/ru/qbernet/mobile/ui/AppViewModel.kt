@@ -27,12 +27,16 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import ru.qbernet.mobile.BuildConfig
+import ru.qbernet.mobile.byedpi.ByeDpiChecks
+import ru.qbernet.mobile.byedpi.ByeDpiEngine
+import ru.qbernet.mobile.byedpi.ByeDpiPresets
 import ru.qbernet.mobile.data.AccountParser
 import ru.qbernet.mobile.data.ApiClient
 import ru.qbernet.mobile.data.ApiException
 import ru.qbernet.mobile.data.AppEntry
 import ru.qbernet.mobile.data.AppSettings
 import ru.qbernet.mobile.data.AuthExpiredException
+import ru.qbernet.mobile.data.ByeDpiCheck
 import ru.qbernet.mobile.data.ConnectionSession
 import ru.qbernet.mobile.data.DiagnosticsClient
 import ru.qbernet.mobile.data.ImportParser
@@ -66,7 +70,10 @@ import ru.qbernet.mobile.vpn.VpnStatus
 import ru.qbernet.mobile.xray.SingBoxToXray
 import ru.qbernet.mobile.xray.XrayConfigBuilder
 import ru.qbernet.mobile.xray.XrayEngine
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -261,6 +268,172 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnectWarp() {
         VpnController.stop(getApplication())
+    }
+
+    fun connectByeDpi() {
+        restartJob?.cancel()
+        if (_state.value.byeDpi.busy) return
+        val app = getApplication<Application>()
+        if (!VpnController.hasPermission(app)) {
+            _state.update { it.copy(notice = "Разрешите подключение VPN") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(byeDpi = it.byeDpi.copy(busy = true)) }
+            try {
+                val status = VpnState.status.value
+                if (status == VpnStatus.Connected || status == VpnStatus.Starting) {
+                    VpnController.stop(app)
+                    delay(900)
+                }
+                val port = ByeDpiEngine.reservePort()
+                val started = withContext(Dispatchers.IO) {
+                    ByeDpiEngine.start(app, port, settings)
+                }
+                if (started.isFailure) {
+                    throw started.exceptionOrNull()
+                        ?: IllegalStateException("Не удалось запустить ByeDPI")
+                }
+                val config = XrayConfigBuilder.buildByeDpi(settings, port)
+                VpnController.writeConfig(
+                    app,
+                    config,
+                    VpnEngine.Xray,
+                    "Обход DPI (ByeDPI)",
+                    byeDpi = true,
+                )
+                _state.update {
+                    it.copy(
+                        tunnelKind = TunnelKind.ByeDpi,
+                        byeDpi = it.byeDpi.copy(
+                            busy = false,
+                            checks = ByeDpiChecks.initial(),
+                            testedAt = 0L,
+                        ),
+                        notice = "Обход DPI включён",
+                    )
+                }
+                VpnController.start(app)
+            } catch (error: Exception) {
+                ByeDpiEngine.stop()
+                _state.update {
+                    it.copy(
+                        byeDpi = it.byeDpi.copy(busy = false),
+                        notice = error.message ?: "Не удалось включить обход DPI",
+                    )
+                }
+            }
+        }
+    }
+
+    fun disconnectByeDpi() {
+        VpnController.stop(getApplication())
+    }
+
+    fun setByeDpiPreset(id: String) {
+        if (settings.byeDpiPreset == id) return
+        settings = settings.copy(byeDpiPreset = id)
+        session.saveSettings(settings)
+        _state.update { it.copy(settings = settings) }
+        restartByeDpiIfActive()
+    }
+
+    fun saveByeDpiLists(
+        domains: String,
+        ips: String,
+        exclude: String,
+        customArgs: String,
+    ) {
+        settings = settings.copy(
+            byeDpiDomains = domains.trim(),
+            byeDpiIps = ips.trim(),
+            byeDpiExclude = exclude.trim(),
+            byeDpiCustomArgs = customArgs.trim(),
+        )
+        session.saveSettings(settings)
+        _state.update { it.copy(settings = settings) }
+        restartByeDpiIfActive()
+    }
+
+    private fun restartByeDpiIfActive() {
+        if (_state.value.tunnelKind != TunnelKind.ByeDpi) return
+        val status = VpnState.status.value
+        if (status == VpnStatus.Connected || status == VpnStatus.Starting) {
+            connectByeDpi()
+        }
+    }
+
+    fun testByeDpi() {
+        if (_state.value.byeDpi.testing) return
+        if (!ByeDpiEngine.running) {
+            _state.update { it.copy(notice = "Сначала включите обход DPI") }
+            return
+        }
+        val port = ByeDpiEngine.port
+        _state.update {
+            it.copy(
+                byeDpi = it.byeDpi.copy(
+                    testing = true,
+                    checks = ByeDpiChecks.initial(),
+                    testedAt = 0L,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val client = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+            val checks = ByeDpiChecks.initial().toMutableList()
+            ByeDpiChecks.services.forEachIndexed { index, service ->
+                val result = withContext(Dispatchers.IO) {
+                    checkByeDpiService(client, service.title, service.url)
+                }
+                checks[index] = result
+                _state.update {
+                    it.copy(byeDpi = it.byeDpi.copy(checks = checks.toList()))
+                }
+            }
+            _state.update {
+                it.copy(
+                    byeDpi = it.byeDpi.copy(
+                        testing = false,
+                        testedAt = System.currentTimeMillis(),
+                        checks = checks.toList(),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun checkByeDpiService(
+        client: OkHttpClient,
+        title: String,
+        url: String,
+    ): ByeDpiCheck {
+        val started = System.currentTimeMillis()
+        return try {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) QberNet")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val ms = (System.currentTimeMillis() - started).toInt()
+                ByeDpiCheck(
+                    title = title,
+                    ok = response.code in 200..399,
+                    ms = ms,
+                    detail = "HTTP ${response.code}",
+                )
+            }
+        } catch (error: Exception) {
+            ByeDpiCheck(
+                title = title,
+                ok = false,
+                detail = error.message ?: "ошибка",
+            )
+        }
     }
 
     private fun selectedOutbound(): org.json.JSONObject? {
@@ -1024,6 +1197,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             delay(500)
             if (kind == TunnelKind.Warp) {
                 connectWarp()
+            } else if (kind == TunnelKind.ByeDpi) {
+                connectByeDpi()
             } else {
                 connectVpn()
             }

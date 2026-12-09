@@ -42,6 +42,7 @@ import ru.qbernet.mobile.ui.components.LogoBadge
 import ru.qbernet.mobile.ui.components.LocalAppLanguage
 import ru.qbernet.mobile.ui.screens.AccountScreen
 import ru.qbernet.mobile.ui.screens.AppPickerScreen
+import ru.qbernet.mobile.ui.screens.ByeDpiScreen
 import ru.qbernet.mobile.ui.screens.CommandPaletteScreen
 import ru.qbernet.mobile.ui.screens.DiagnosticsScreen
 import ru.qbernet.mobile.ui.screens.HomeScreen
@@ -53,6 +54,7 @@ import ru.qbernet.mobile.ui.screens.SettingsScreen
 import ru.qbernet.mobile.ui.screens.SubscriptionsScreen
 import ru.qbernet.mobile.ui.theme.QberBackground
 import ru.qbernet.mobile.ui.theme.QberDim
+import ru.qbernet.mobile.vpn.VpnStatus
 import ru.qbernet.mobile.ui.theme.QberPrimary
 import ru.qbernet.mobile.ui.theme.QberSecondary
 import ru.qbernet.mobile.ui.theme.QberSurface
@@ -218,6 +220,7 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                     onOpenSettings = { navController.navigate("settings") },
                     onOpenDiagnostics = { navController.navigate("diagnostics") },
                     onOpenLogs = { navController.navigate("logs") },
+                    onOpenByeDpi = { navController.navigate("byedpi") },
                     onOpenSearch = { navController.navigate("search") },
                     onCheckUpdates = viewModel::checkForUpdates,
                     onLogout = viewModel::logout,
@@ -244,6 +247,23 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
             }
             composable("logs") {
                 LogsScreen()
+            }
+            composable("byedpi") {
+                ByeDpiScreen(
+                    state = state,
+                    onToggle = {
+                        if (state.tunnelKind == ru.qbernet.mobile.data.TunnelKind.ByeDpi &&
+                            state.vpnStatus == VpnStatus.Connected
+                        ) {
+                            viewModel.disconnectByeDpi()
+                        } else {
+                            viewModel.connectByeDpi()
+                        }
+                    },
+                    onPresetChange = viewModel::setByeDpiPreset,
+                    onSaveLists = viewModel::saveByeDpiLists,
+                    onTest = viewModel::testByeDpi,
+                )
             }
             composable("search") {
                 CommandPaletteScreen(

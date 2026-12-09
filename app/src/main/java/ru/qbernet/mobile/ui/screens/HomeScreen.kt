@@ -120,6 +120,7 @@ fun HomeScreen(
     val connected = state.vpnStatus == VpnStatus.Connected
     val busy = state.vpnStatus == VpnStatus.Starting
     val warpActive = state.tunnelKind == ru.qbernet.mobile.data.TunnelKind.Warp
+    val byeDpiActive = state.tunnelKind == ru.qbernet.mobile.data.TunnelKind.ByeDpi
     val selected = state.servers.firstOrNull { it.id == state.selectedServerId }
         ?: state.servers.firstOrNull()
     val subscription = state.subscription
@@ -160,12 +161,29 @@ fun HomeScreen(
             connected = connected,
             busy = busy,
             statusColor = statusColor,
-            selectedName = if (warpActive) "Cloudflare WARP" else selected?.name,
-            selectedHost = if (warpActive) state.warp.endpoint else selected?.host,
-            selectedProtocol = if (warpActive) "WIREGUARD" else selected?.protocol,
-            selectedNetwork = if (warpActive) "UDP" else selected?.network,
-            selectedPing = if (warpActive) null else selected?.pingMs,
+            selectedName = when {
+                warpActive -> "Cloudflare WARP"
+                byeDpiActive -> "Обход DPI (ByeDPI)"
+                else -> selected?.name
+            },
+            selectedHost = when {
+                warpActive -> state.warp.endpoint
+                byeDpiActive -> "локальный прокси · без VPN-сервера"
+                else -> selected?.host
+            },
+            selectedProtocol = when {
+                warpActive -> "WIREGUARD"
+                byeDpiActive -> "BYEDPI"
+                else -> selected?.protocol
+            },
+            selectedNetwork = when {
+                warpActive -> "UDP"
+                byeDpiActive -> "TCP"
+                else -> selected?.network
+            },
+            selectedPing = if (warpActive || byeDpiActive) null else selected?.pingMs,
             sessionMillis = sessionMillis,
+            byeDpi = byeDpiActive,
             onToggle = { if (connected) onDisconnect() else withVpn(onConnect) },
             onSmartConnect = { withVpn(onSmartConnect) },
             onOpenServers = onOpenServers,
@@ -284,6 +302,7 @@ private fun ConnectionCard(
     selectedNetwork: String?,
     selectedPing: Int?,
     sessionMillis: Long,
+    byeDpi: Boolean = false,
     onToggle: () -> Unit,
     onSmartConnect: () -> Unit,
     onOpenServers: () -> Unit,
@@ -309,16 +328,20 @@ private fun ConnectionCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (connected) "Соединение защищено" else "Соединение выключено",
+                        text = when {
+                            byeDpi && connected -> "Обход DPI включён"
+                            connected -> "Соединение защищено"
+                            else -> "Соединение выключено"
+                        },
                         color = QberText,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = if (connected) {
-                            "Трафик направлен через выбранный сервер"
-                        } else {
-                            "Поднимите TUN-туннель, чтобы скрыть IP"
+                        text = when {
+                            byeDpi && connected -> "Трафик идёт напрямую, DPI обходится"
+                            connected -> "Трафик направлен через выбранный сервер"
+                            else -> "Поднимите TUN-туннель, чтобы скрыть IP"
                         },
                         color = QberDim,
                         fontSize = 9.5.sp,
@@ -455,8 +478,8 @@ private fun ConnectionCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MetaChip(
                     icon = Icons.Rounded.Public,
-                    text = if (connected) "IP скрыт" else "IP открыт",
-                    color = if (connected) QberGreen else QberAmber,
+                    text = if (connected && !byeDpi) "IP скрыт" else "IP открыт",
+                    color = if (connected && !byeDpi) QberGreen else QberAmber,
                 )
                 MetaChip(
                     icon = Icons.Rounded.Memory,
@@ -497,7 +520,7 @@ private fun ConnectionCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "Лучший сервер по пингу и избранному",
+                        if (byeDpi && connected) "Переключиться на VPN-сервер" else "Лучший сервер по пингу и избранному",
                         color = QberDim,
                         fontSize = 8.5.sp,
                     )

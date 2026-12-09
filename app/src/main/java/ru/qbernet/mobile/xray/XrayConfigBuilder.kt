@@ -28,6 +28,33 @@ object XrayConfigBuilder {
         return buildFromOutbound(outbound, settings)
     }
 
+    fun buildByeDpi(settings: AppSettings, port: Int): String {
+        val proxy = JSONObject()
+            .put("tag", "proxy")
+            .put("protocol", "socks")
+            .put(
+                "settings",
+                JSONObject().put(
+                    "servers",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("address", "127.0.0.1")
+                            .put("port", port),
+                    ),
+                ),
+            )
+        val exclude = parseLines(settings.byeDpiExclude)
+        return buildFromOutbound(
+            proxy = proxy,
+            settings = settings,
+            udpDirect = true,
+            directDomains = exclude.filterNot(::looksLikeIp),
+            directIps = exclude.filter(::looksLikeIp),
+            forceIpv4 = true,
+            routeOnly = true,
+        )
+    }
+
     fun buildWarp(
         profile: ru.qbernet.mobile.data.WarpProfile,
         settings: AppSettings,
@@ -73,8 +100,14 @@ object XrayConfigBuilder {
         proxy: JSONObject,
         settings: AppSettings,
         chain: JSONObject? = null,
+        udpDirect: Boolean = false,
+        directDomains: List<String> = emptyList(),
+        directIps: List<String> = emptyList(),
+        forceIpv4: Boolean = false,
+        routeOnly: Boolean = false,
     ): String {
         proxy.put("tag", "proxy")
+        val isLocalSocks = proxy.optString("protocol") == "socks"
         val isWireGuard = proxy.optString("protocol") == "wireguard"
         val muxCapable = proxy.optString("protocol") in
             setOf("vless", "vmess", "trojan", "shadowsocks")
@@ -88,7 +121,7 @@ object XrayConfigBuilder {
                     .put("xudpProxyUDP443", settings.muxQuic),
             )
         }
-        if ((settings.fragment || settings.noise) && !isWireGuard) {
+        if ((settings.fragment || settings.noise) && !isWireGuard && !isLocalSocks) {
             val stream = proxy.optJSONObject("streamSettings") ?: JSONObject().also {
                 proxy.put("streamSettings", it)
             }
@@ -159,7 +192,7 @@ object XrayConfigBuilder {
             .put("mtu", settings.mtu.coerceIn(1280, 9000))
             .put("gateway", JSONArray().put("172.19.0.1/30"))
             .put("dns", JSONArray().put("1.1.1.1"))
-        if (settings.ipv6) {
+        if (settings.ipv6 && !forceIpv4) {
             tunSettings.put(
                 "gateway",
                 JSONArray().put("172.19.0.1/30").put("fdfe:dcba:9876::1/126"),
@@ -173,6 +206,7 @@ object XrayConfigBuilder {
                 "sniffing",
                 JSONObject()
                     .put("enabled", true)
+                    .put("routeOnly", routeOnly)
                     .put("destOverride", JSONArray().put("http").put("tls").put("quic")),
             )
 
@@ -183,6 +217,38 @@ object XrayConfigBuilder {
                     .put("port", "53,853")
                     .put("outboundTag", "dns-out"),
             )
+        if (directDomains.isNotEmpty()) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put(
+                        "domain",
+                        JSONArray(
+                            directDomains.map { value ->
+                                if (value.startsWith("geosite:") ||
+                                    value.startsWith("domain:") ||
+                                    value.startsWith("full:") ||
+                                    value.startsWith("keyword:") ||
+                                    value.startsWith("regexp:")
+                                ) {
+                                    value
+                                } else {
+                                    "domain:$value"
+                                }
+                            },
+                        ),
+                    )
+                    .put("outboundTag", "direct"),
+            )
+        }
+        if (directIps.isNotEmpty()) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("ip", JSONArray(directIps))
+                    .put("outboundTag", "direct"),
+            )
+        }
         val activeProfile = settings.routingActive
             .takeIf { it.isNotBlank() }
             ?.let { HappRouting.parseStored(it) }
@@ -230,12 +296,24 @@ object XrayConfigBuilder {
                 )
                 .put("outboundTag", "direct"),
         )
+        if (udpDirect) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("network", "udp")
+                    .put("outboundTag", "direct"),
+            )
+        }
 
         val dns = settings.dns.trim().ifBlank { "1.1.1.1" }
-        val queryStrategy = when (settings.dnsStrategy) {
-            "ipv4", "prefer_ipv4", "ipv4_only" -> "UseIPv4"
-            "ipv6", "prefer_ipv6", "ipv6_only" -> "UseIPv6"
-            else -> if (settings.ipv6) "UseIP" else "UseIPv4"
+        val queryStrategy = if (forceIpv4) {
+            "UseIPv4"
+        } else {
+            when (settings.dnsStrategy) {
+                "ipv4", "prefer_ipv4", "ipv4_only" -> "UseIPv4"
+                "ipv6", "prefer_ipv6", "ipv6_only" -> "UseIPv6"
+                else -> if (settings.ipv6) "UseIP" else "UseIPv4"
+            }
         }
         val routingStrategy = activeProfile?.domainStrategy
             ?.takeIf { it in setOf("AsIs", "IPIfNonMatch", "IPOnDemand") }
@@ -304,4 +382,8 @@ object XrayConfigBuilder {
         value.split('\n', ',', ' ')
             .map(String::trim)
             .filter(String::isNotBlank)
+
+    private fun looksLikeIp(value: String): Boolean =
+        Regex("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,3})?$").matches(value) ||
+            (value.contains(':') && Regex("^[0-9a-fA-F:]+(/\\d{1,3})?$").matches(value))
 }
