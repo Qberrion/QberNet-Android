@@ -70,6 +70,7 @@ import ru.qbernet.mobile.vpn.VpnStatus
 import ru.qbernet.mobile.xray.SingBoxToXray
 import ru.qbernet.mobile.xray.XrayConfigBuilder
 import ru.qbernet.mobile.xray.XrayEngine
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.UUID
@@ -84,6 +85,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val diagnosticsClient = DiagnosticsClient(application)
     private val warpStore = WarpStore(application)
     private val warpClient = WarpClient()
+
+    private val xrayErrorLogPath: String
+        get() = File(getApplication<Application>().filesDir, "xray-error.log").absolutePath
+
+    private fun resetXrayErrorLog() {
+        runCatching { File(xrayErrorLogPath).delete() }
+    }
 
     private val _state = MutableStateFlow(UiState(version = BuildConfig.VERSION_NAME))
     val state = _state.asStateFlow()
@@ -242,7 +250,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             try {
-                val config = XrayConfigBuilder.buildWarp(effective, settings, chain)
+                resetXrayErrorLog()
+                val config = XrayConfigBuilder.buildWarp(
+                    effective,
+                    settings,
+                    chain,
+                    xrayErrorLogPath,
+                )
                 startTunnel(config, TunnelKind.Warp, VpnEngine.Xray, "Cloudflare WARP")
                 _state.update {
                     it.copy(
@@ -294,7 +308,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     throw started.exceptionOrNull()
                         ?: IllegalStateException("Не удалось запустить ByeDPI")
                 }
-                val config = XrayConfigBuilder.buildByeDpi(settings, port)
+                resetXrayErrorLog()
+                val config = XrayConfigBuilder.buildByeDpi(
+                    settings,
+                    port,
+                    xrayErrorLogPath,
+                )
                 VpnController.writeConfig(
                     app,
                     config,
@@ -369,6 +388,96 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (status == VpnStatus.Connected || status == VpnStatus.Starting) {
             connectByeDpi()
         }
+    }
+
+    fun runByeDpiDiagnostics() {
+        if (!ByeDpiEngine.running) {
+            _state.update { it.copy(notice = "Сначала включите обход DPI") }
+            return
+        }
+        val port = ByeDpiEngine.port
+        viewModelScope.launch {
+            val direct = withContext(Dispatchers.IO) {
+                runCatching {
+                    java.net.Socket().use { socket ->
+                        socket.connect(InetSocketAddress("1.1.1.1", 443), 5_000)
+                    }
+                }.isSuccess
+            }
+            val v4 = withContext(Dispatchers.IO) {
+                socksProbe(port, "1.1.1.1", 443, ipv6 = false)
+            }
+            val domain = withContext(Dispatchers.IO) {
+                socksProbe(port, "www.google.com", 443, ipv6 = false)
+            }
+            val v6 = withContext(Dispatchers.IO) {
+                socksProbe(port, "2606:4700:4700::1111", 443, ipv6 = true)
+            }
+            val text = buildString {
+                append("Диагностика: TCP ")
+                append(if (direct) "OK" else "FAIL")
+                append(", IPv4 код ")
+                append(v4)
+                append(", домен код ")
+                append(domain)
+                append(", IPv6 код ")
+                append(v6)
+            }
+            LogStore.add(
+                text,
+                if (direct && v4 == 0 && domain == 0) LogLevel.Info else LogLevel.Warn,
+                "byedpi",
+            )
+            _state.update { it.copy(notice = text) }
+        }
+    }
+
+    private fun socksProbe(
+        proxyPort: Int,
+        host: String,
+        targetPort: Int,
+        ipv6: Boolean,
+    ): Int {
+        return runCatching {
+            java.net.Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", proxyPort), 5_000)
+                socket.soTimeout = 5_000
+                val out = socket.getOutputStream()
+                val input = socket.getInputStream()
+                out.write(byteArrayOf(5, 1, 0))
+                out.flush()
+                val auth = ByteArray(2)
+                if (input.read(auth) != 2 || auth[1].toInt() != 0) return@use -2
+                val request = when {
+                    ipv6 || host.contains(':') -> {
+                        val addr = java.net.InetAddress.getByName(host).address
+                        byteArrayOf(5, 1, 0, 4) + addr + byteArrayOf(
+                            ((targetPort shr 8) and 0xff).toByte(),
+                            (targetPort and 0xff).toByte(),
+                        )
+                    }
+                    host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")) -> {
+                        val addr = java.net.InetAddress.getByName(host).address
+                        byteArrayOf(5, 1, 0, 1) + addr + byteArrayOf(
+                            ((targetPort shr 8) and 0xff).toByte(),
+                            (targetPort and 0xff).toByte(),
+                        )
+                    }
+                    else -> {
+                        val data = host.toByteArray()
+                        byteArrayOf(5, 1, 0, 3, data.size.toByte()) + data + byteArrayOf(
+                            ((targetPort shr 8) and 0xff).toByte(),
+                            (targetPort and 0xff).toByte(),
+                        )
+                    }
+                }
+                out.write(request)
+                out.flush()
+                val reply = ByteArray(10)
+                val read = input.read(reply)
+                if (read >= 2) reply[1].toInt() else -1
+            }
+        }.getOrDefault(-1)
     }
 
     fun testByeDpi() {
@@ -1011,8 +1120,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         try {
+            resetXrayErrorLog()
             val xrayConfig = runCatching {
-                XrayConfigBuilder.build(raw, selected, settings)
+                XrayConfigBuilder.build(raw, selected, settings, xrayErrorLogPath)
             }.getOrNull()
             if (xrayConfig != null) {
                 val serverName = current.servers

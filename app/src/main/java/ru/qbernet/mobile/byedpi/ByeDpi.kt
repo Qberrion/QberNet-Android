@@ -114,7 +114,17 @@ object ByeDpiEngine {
         private set
 
     private var process: Process? = null
+    private var lastCommand: List<String> = emptyList()
     private val lastLines = ArrayDeque<String>()
+
+    @Volatile
+    private var lastExitCode: Int? = null
+
+    fun isAlive(): Boolean = process?.isAlive == true
+
+    fun lastOutput(): String = synchronized(lastLines) {
+        lastLines.joinToString(" | ").take(300)
+    }
 
     fun reservePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use {
         it.localPort
@@ -139,15 +149,33 @@ object ByeDpiEngine {
             add("-i127.0.0.1")
             add("-p$tcpPort")
             add("-c512")
-            add("-I0.0.0.0")
             val domains = lines(settings.byeDpiDomains)
             if (domains.isNotEmpty()) add("-H:${domains.joinToString(" ")}")
             val ips = lines(settings.byeDpiIps)
             if (ips.isNotEmpty()) add("-j:${ips.joinToString(" ")}")
             addAll(ByeDpiPresets.argsFor(settings))
         }
+        lastCommand = args
+        launch(args, tcpPort)
+    }
+
+    suspend fun restart(): Result<Unit> = withContext(Dispatchers.IO) {
+        val command = lastCommand
+        if (command.isEmpty() || port <= 0) {
+            return@withContext Result.failure(
+                IllegalStateException("Нет параметров для перезапуска ByeDPI"),
+            )
+        }
+        launch(command, port)
+    }
+
+    private suspend fun launch(
+        args: List<String>,
+        tcpPort: Int,
+    ): Result<Unit> {
         try {
             lastLines.clear()
+            lastExitCode = null
             val started = ProcessBuilder(args)
                 .redirectErrorStream(true)
                 .start()
@@ -162,6 +190,8 @@ object ByeDpiEngine {
                         Log.d("QberNetByeDpi", line)
                     }
                 }
+                lastExitCode = runCatching { started.exitValue() }.getOrNull()
+                if (!started.isAlive) running = false
             }, "qbernet-byedpi-log").start()
 
             val deadline = System.currentTimeMillis() + 6_000
@@ -169,7 +199,7 @@ object ByeDpiEngine {
                 if (!started.isAlive) {
                     val message = lastError(started.exitValue())
                     stop()
-                    return@withContext Result.failure(IllegalStateException(message))
+                    return Result.failure(IllegalStateException(message))
                 }
                 if (canConnect(tcpPort)) {
                     port = tcpPort
@@ -179,33 +209,36 @@ object ByeDpiEngine {
                         LogLevel.Info,
                         "byedpi",
                     )
-                    return@withContext Result.success(Unit)
+                    return Result.success(Unit)
                 }
                 delay(120)
             }
             stop()
-            Result.failure(
+            return Result.failure(
                 IllegalStateException("ByeDPI не открыл локальный порт $tcpPort"),
             )
         } catch (error: Exception) {
             Log.d("QberNetByeDpi", "start failed", error)
             stop()
-            Result.failure(error)
+            return Result.failure(error)
         }
     }
 
     fun stop() {
-        val current = process ?: return
+        val current = process
         process = null
         running = false
         port = 0
-        runCatching { current.destroy() }
-        runCatching {
-            if (!current.waitFor(700, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                current.destroyForcibly()
+        lastCommand = emptyList()
+        if (current != null) {
+            runCatching { current.destroy() }
+            runCatching {
+                if (!current.waitFor(700, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    current.destroyForcibly()
+                }
             }
+            LogStore.add("ByeDPI остановлен", LogLevel.Info, "byedpi")
         }
-        LogStore.add("ByeDPI остановлен", LogLevel.Info, "byedpi")
     }
 
     private fun canConnect(port: Int): Boolean = runCatching {

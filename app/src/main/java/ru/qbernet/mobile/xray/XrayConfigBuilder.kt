@@ -12,7 +12,12 @@ object XrayConfigBuilder {
      * Returns null when the selected outbound cannot be represented in Xray
      * (Hysteria2/TUIC/WireGuard). The caller then falls back to sing-box.
      */
-    fun build(raw: String, selectedId: String, settings: AppSettings): String? {
+    fun build(
+        raw: String,
+        selectedId: String,
+        settings: AppSettings,
+        errorLog: String? = null,
+    ): String? {
         val config = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val outbounds = config.optJSONArray("outbounds") ?: return null
         var selected: JSONObject? = null
@@ -25,10 +30,14 @@ object XrayConfigBuilder {
         }
         val source = selected ?: return null
         val outbound = SingBoxToXray.convert(source, settings) ?: return null
-        return buildFromOutbound(outbound, settings)
+        return buildFromOutbound(outbound, settings, errorLog = errorLog)
     }
 
-    fun buildByeDpi(settings: AppSettings, port: Int): String {
+    fun buildByeDpi(
+        settings: AppSettings,
+        port: Int,
+        errorLog: String? = null,
+    ): String {
         val proxy = JSONObject()
             .put("tag", "proxy")
             .put("protocol", "socks")
@@ -53,6 +62,7 @@ object XrayConfigBuilder {
             forceIpv4 = true,
             routeOnly = true,
             blockQuic = settings.byeDpiBlockQuic,
+            errorLog = errorLog,
         )
     }
 
@@ -60,6 +70,7 @@ object XrayConfigBuilder {
         profile: ru.qbernet.mobile.data.WarpProfile,
         settings: AppSettings,
         chain: JSONObject? = null,
+        errorLog: String? = null,
     ): String {
         val address = JSONArray().put(profile.addressV4.substringBefore('/'))
         if (settings.ipv6 && profile.addressV6.isNotBlank()) {
@@ -94,7 +105,7 @@ object XrayConfigBuilder {
                         ),
                     ),
             )
-        return buildFromOutbound(wireguard, settings, chain)
+        return buildFromOutbound(wireguard, settings, chain, errorLog = errorLog)
     }
 
     private fun buildFromOutbound(
@@ -107,6 +118,7 @@ object XrayConfigBuilder {
         forceIpv4: Boolean = false,
         routeOnly: Boolean = false,
         blockQuic: Boolean = false,
+        errorLog: String? = null,
     ): String {
         proxy.put("tag", "proxy")
         val isLocalSocks = proxy.optString("protocol") == "socks"
@@ -356,8 +368,10 @@ object XrayConfigBuilder {
             .put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
             .put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
             .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
+        val logConfig = JSONObject().put("loglevel", logLevel)
+        if (!errorLog.isNullOrBlank()) logConfig.put("error", errorLog)
         val config = JSONObject()
-            .put("log", JSONObject().put("loglevel", logLevel))
+            .put("log", logConfig)
             .put("stats", JSONObject())
             .put(
                 "policy",

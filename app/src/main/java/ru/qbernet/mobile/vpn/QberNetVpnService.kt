@@ -16,11 +16,13 @@ import ru.qbernet.mobile.MainActivity
 import ru.qbernet.mobile.R
 import ru.qbernet.mobile.byedpi.ByeDpiEngine
 import ru.qbernet.mobile.data.AppSettings
+import ru.qbernet.mobile.data.LogLevel
 import ru.qbernet.mobile.data.LogStore
 import ru.qbernet.mobile.data.SessionStore
 import ru.qbernet.mobile.widget.QberWidgetState
 import ru.qbernet.mobile.widget.WidgetSnapshot
 import ru.qbernet.mobile.xray.XrayEngine
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 class QberNetVpnService : VpnService() {
@@ -33,6 +35,7 @@ class QberNetVpnService : VpnService() {
         private const val NOTIFICATION_ID = 3001
     }
 
+    @Volatile
     private var xrayRunning = false
     private var tunInterface: ParcelFileDescriptor? = null
     private var starting = false
@@ -40,6 +43,7 @@ class QberNetVpnService : VpnService() {
     private var activeServer = "VPN"
     private var connectedAt = 0L
     private var statsThread: Thread? = null
+    private var watchdogThread: Thread? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -94,6 +98,7 @@ class QberNetVpnService : VpnService() {
                 VpnState.connected()
                 updateNotification("Подключено", "0 B/s", "00:00")
                 startStatsUpdates()
+                startByeDpiWatchdog()
                 QberWidgetState.publish(
                     this,
                     WidgetSnapshot(
@@ -158,7 +163,9 @@ class QberNetVpnService : VpnService() {
     private fun stopVpn() {
         starting = false
         stopStatsUpdates()
+        stopByeDpiWatchdog()
         runCatching { XrayEngine.stop() }
+        reportXrayErrors()
         xrayRunning = false
         connectedAt = 0L
         runCatching { ByeDpiEngine.stop() }
@@ -277,6 +284,69 @@ class QberNetVpnService : VpnService() {
     private fun stopStatsUpdates() {
         statsThread?.interrupt()
         statsThread = null
+    }
+
+    private fun startByeDpiWatchdog() {
+        stopByeDpiWatchdog()
+        if (!VpnController.isByeDpi(this)) return
+        watchdogThread = Thread({
+            var restarts = 0
+            while (xrayRunning) {
+                runCatching { Thread.sleep(2000) }
+                if (!xrayRunning) return@Thread
+                if (ByeDpiEngine.isAlive()) continue
+                if (restarts >= 3) {
+                    val detail = ByeDpiEngine.lastOutput()
+                    LogStore.add(
+                        "ByeDPI не работает: $detail",
+                        LogLevel.Error,
+                        "byedpi",
+                    )
+                    VpnState.failed("ByeDPI остановился")
+                    stopVpn()
+                    return@Thread
+                }
+                restarts++
+                LogStore.add(
+                    "ByeDPI остановился, перезапуск ($restarts/3)",
+                    LogLevel.Warn,
+                    "byedpi",
+                )
+                val result = runBlocking { ByeDpiEngine.restart() }
+                if (result.isFailure) {
+                    LogStore.add(
+                        "Перезапуск ByeDPI: ${result.exceptionOrNull()?.message}",
+                        LogLevel.Error,
+                        "byedpi",
+                    )
+                }
+            }
+        }, "qbernet-byedpi-watchdog").apply { start() }
+    }
+
+    private fun stopByeDpiWatchdog() {
+        watchdogThread?.interrupt()
+        watchdogThread = null
+    }
+
+    private fun reportXrayErrors() {
+        val file = File(filesDir, "xray-error.log")
+        if (!file.isFile) return
+        val lines = runCatching {
+            file.readLines()
+                .filter {
+                    it.contains("SOCKS", ignoreCase = true) ||
+                        it.contains("general failure", ignoreCase = true)
+                }
+                .takeLast(3)
+        }.getOrDefault(emptyList())
+        if (lines.isNotEmpty()) {
+            LogStore.add(
+                "Xray: ${lines.joinToString(" | ").take(400)}",
+                LogLevel.Warn,
+                "xray",
+            )
+        }
     }
 
     private fun formatSpeed(bytes: Long): String = when {

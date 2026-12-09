@@ -326,7 +326,7 @@ data class UiState(
     val warp: WarpUi = WarpUi(),
     val byeDpi: ByeDpiUi = ByeDpiUi(),
     val tunnelKind: TunnelKind = TunnelKind.Server,
-    val version: String = "0.7.1",
+    val version: String = "0.7.2",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

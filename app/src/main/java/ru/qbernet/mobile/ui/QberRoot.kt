@@ -264,6 +264,7 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                     onBlockQuicChange = viewModel::setByeDpiBlockQuic,
                     onSaveLists = viewModel::saveByeDpiLists,
                     onTest = viewModel::testByeDpi,
+                    onDiagnostics = viewModel::runByeDpiDiagnostics,
                 )
             }
             composable("search") {

@@ -75,6 +75,7 @@ fun ByeDpiScreen(
     onBlockQuicChange: (Boolean) -> Unit,
     onSaveLists: (String, String, String, String) -> Unit,
     onTest: () -> Unit,
+    onDiagnostics: () -> Unit,
 ) {
     val active = state.vpnStatus == VpnStatus.Connected &&
         state.tunnelKind == TunnelKind.ByeDpi
@@ -390,6 +391,18 @@ fun ByeDpiScreen(
                             if (state.byeDpi.testing) "Проверяем…" else "Проверить",
                             fontSize = 10.sp,
                         )
+                    }
+                    Button(
+                        onClick = onDiagnostics,
+                        enabled = active && !state.byeDpi.testing,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = QberSurfaceHigh,
+                            contentColor = QberText,
+                        ),
+                    ) {
+                        Text("Диагностика", fontSize = 10.sp)
                     }
                 }
             }
