@@ -286,6 +286,15 @@ object SingBoxToXray {
                         .put("host", transport?.optString("host").orEmpty()),
                 )
             }
+            "xhttp", "splithttp" -> {
+                stream.put("network", "xhttp")
+                val settings = JSONObject()
+                    .put("path", transport?.optString("path")?.ifBlank { "/" } ?: "/")
+                    .put("host", transport?.optString("host").orEmpty())
+                    .put("mode", transport?.optString("mode")?.ifBlank { "auto" } ?: "auto")
+                transport?.optJSONObject("extra")?.let { settings.put("extra", it) }
+                stream.put("xhttpSettings", settings)
+            }
             "quic" -> return
         }
         outbound.put("streamSettings", stream)

@@ -718,12 +718,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val payload = api.get("/cabinet/subscription")
                 val info = SubscriptionParser.parseInfo(payload)
-                val raw = api.fetchSubscription(info.subscriptionUrl)
+                val baseRaw = api.fetchSubscription(info.subscriptionUrl)
+                val linkRaw = runCatching {
+                    api.fetchLinkSubscription(info.subscriptionUrl)
+                }.getOrNull()
+                val xhttp = linkRaw
+                    ?.let(SubscriptionParser::parseXhttpOutbounds)
+                    .orEmpty()
+                val raw = if (xhttp.isNotEmpty()) {
+                    LogStore.add("Добавлено xHTTP-хостов: ${xhttp.size}", LogLevel.Info, "subscription")
+                    SubscriptionParser.mergeXhttp(baseRaw, xhttp)
+                } else {
+                    baseRaw
+                }
                 val config = JSONObject(raw)
                 val servers = SubscriptionParser.parseServers(config)
                 if (servers.isEmpty()) {
                     throw ApiException("В подписке нет доступных серверов")
                 }
+                LogStore.add(
+                    "Серверов в подписке: ${servers.size}",
+                    LogLevel.Info,
+                    "subscription",
+                )
                 cache.save(raw, info)
                 subscriptions.saveRaw(SUBSCRIPTION_BEDOLAGA, raw)
                 subscriptions.upsert(

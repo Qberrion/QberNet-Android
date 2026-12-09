@@ -1,7 +1,9 @@
 package ru.qbernet.mobile.data
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 
 data class ProxyPingConfig(
     val json: String,
@@ -106,6 +108,162 @@ object SubscriptionParser {
         return result.sortedBy {
             if (it.name.contains("BRIDGE", ignoreCase = true)) 1 else 0
         }
+    }
+
+    /**
+     * xHTTP exists only in the link-based subscription. Extracts those VLESS
+     * nodes so they can be merged into the sing-box JSON received for SFA.
+     */
+    fun parseXhttpOutbounds(body: String): List<JSONObject> {
+        val text = decodeLinkBody(body)
+        val result = mutableListOf<JSONObject>()
+        text.lineSequence()
+            .map(String::trim)
+            .filter { it.startsWith("vless://", ignoreCase = true) }
+            .forEach { line ->
+                parseXhttpLink(line)?.let(result::add)
+            }
+        return result
+    }
+
+    fun mergeXhttp(raw: String, extra: List<JSONObject>): String {
+        if (extra.isEmpty()) return raw
+        val config = runCatching { JSONObject(raw) }.getOrNull() ?: return raw
+        val outbounds = config.optJSONArray("outbounds") ?: JSONArray().also {
+            config.put("outbounds", it)
+        }
+        val selectors = buildList {
+            for (index in 0 until outbounds.length()) {
+                val item = outbounds.optJSONObject(index) ?: continue
+                if (item.optString("type") == "selector") add(item)
+            }
+        }.sortedByDescending { it.optJSONArray("outbounds")?.length() ?: 0 }
+        val selector = selectors.firstOrNull()
+        val selectorTags = selector?.let { item ->
+            item.optJSONArray("outbounds") ?: JSONArray().also { item.put("outbounds", it) }
+        }
+        val used = mutableSetOf<String>()
+        for (index in 0 until outbounds.length()) {
+            outbounds.optJSONObject(index)?.optString("tag")
+                ?.takeIf(String::isNotBlank)?.let(used::add)
+        }
+        extra.forEach { source ->
+            val base = source.optString("tag").ifBlank { "xHTTP" }
+            var tag = base
+            var suffix = 2
+            while (!used.add(tag)) {
+                tag = "$base ($suffix)"
+                suffix++
+            }
+            outbounds.put(JSONObject(source.toString()).put("tag", tag))
+            selectorTags?.put(tag)
+        }
+        return config.toString()
+    }
+
+    private fun parseXhttpLink(line: String): JSONObject? {
+        val withoutScheme = line.substringAfter("://")
+        val fragment = withoutScheme.substringAfter('#', "")
+        val main = withoutScheme.substringBefore('#')
+        val query = main.substringAfter('?', "")
+        val authority = main.substringBefore('?')
+        val userInfo = authority.substringBefore('@')
+        val hostPort = authority.substringAfter('@', authority)
+        if (userInfo.isBlank() || hostPort.isBlank()) return null
+        val host = if (hostPort.startsWith("[")) {
+            hostPort.substringAfter('[').substringBefore(']')
+        } else {
+            hostPort.substringBeforeLast(':', "")
+        }
+        val port = hostPort.substringAfterLast(':', "").toIntOrNull() ?: 443
+        if (host.isBlank()) return null
+        val params = parseLinkQuery(query)
+        val type = params["type"]?.lowercase().orEmpty()
+        if (type != "xhttp" && type != "splithttp") return null
+        val name = runCatching { URLDecoder.decode(fragment, "UTF-8") }
+            .getOrDefault(fragment)
+            .ifBlank { "xHTTP · $host" }
+        val security = params["security"]?.lowercase().orEmpty()
+        val transport = JSONObject()
+            .put("type", "xhttp")
+            .put("path", params["path"]?.let(::decodeParam)?.ifBlank { "/" } ?: "/")
+            .put("host", params["host"]?.let(::decodeParam).orEmpty())
+            .put("mode", params["mode"]?.let(::decodeParam)?.ifBlank { "auto" } ?: "auto")
+        params["extra"]?.let(::decodeParam)?.takeIf { it.isNotBlank() }?.let { extra ->
+            runCatching { JSONObject(extra) }.getOrNull()?.let { transport.put("extra", it) }
+        }
+        val outbound = JSONObject()
+            .put("type", "vless")
+            .put("tag", name)
+            .put("server", host)
+            .put("server_port", port)
+            .put("uuid", userInfo)
+        params["flow"]?.let(::decodeParam)?.takeIf { it.isNotBlank() }?.let {
+            outbound.put("flow", it)
+        }
+        if (security == "tls" || security == "reality") {
+            val alpn = params["alpn"]?.let(::decodeParam).orEmpty()
+                .split(',')
+                .map(String::trim)
+                .filter(String::isNotBlank)
+            val tls = JSONObject()
+                .put("enabled", true)
+                .put("server_name", params["sni"]?.let(::decodeParam) ?: host)
+                .put(
+                    "insecure",
+                    params["allowinsecure"] == "1" || params["insecure"] == "1",
+                )
+            if (alpn.isNotEmpty()) tls.put("alpn", JSONArray(alpn))
+            val fingerprint = params["fp"]?.let(::decodeParam).orEmpty()
+            if (fingerprint.isNotBlank()) {
+                tls.put(
+                    "utls",
+                    JSONObject().put("enabled", true).put("fingerprint", fingerprint),
+                )
+            }
+            if (security == "reality") {
+                tls.put(
+                    "reality",
+                    JSONObject()
+                        .put("enabled", true)
+                        .put("public_key", params["pbk"]?.let(::decodeParam).orEmpty())
+                        .put("short_id", params["sid"]?.let(::decodeParam).orEmpty()),
+                )
+            }
+            outbound.put("tls", tls)
+        }
+        outbound.put("transport", transport)
+        return outbound
+    }
+
+    private fun parseLinkQuery(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        query.split('&').forEach { part ->
+            if (part.isBlank()) return@forEach
+            val key = part.substringBefore('=', "").lowercase()
+            if (key.isNotBlank()) result[key] = part.substringAfter('=', "")
+        }
+        return result
+    }
+
+    private fun decodeParam(value: String): String =
+        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+
+    private fun decodeLinkBody(body: String): String {
+        val text = body.trim()
+        if (text.startsWith("{") || text.startsWith("[")) return text
+        val clean = text.filterNot(Char::isWhitespace)
+        val attempts = listOf(
+            runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrNull(),
+            runCatching { Base64.decode(clean, Base64.URL_SAFE or Base64.NO_WRAP) }.getOrNull(),
+        )
+        for (bytes in attempts) {
+            if (bytes == null) continue
+            val decoded = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
+            if (!decoded.isNullOrBlank() && decoded.contains("://")) return decoded
+        }
+        return text
     }
 
     fun buildConfig(raw: String, selectedId: String, settings: AppSettings): String {
@@ -444,7 +602,10 @@ object SubscriptionParser {
         "grpc" -> "gRPC"
         "ws", "websocket" -> "WebSocket"
         "http" -> "HTTP"
+        "httpupgrade" -> "HTTPUpgrade"
+        "xhttp", "splithttp" -> "xHTTP"
         "quic" -> "QUIC"
-        else -> "TCP"
+        "tcp" -> "TCP"
+        else -> network.uppercase()
     }
 }

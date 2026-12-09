@@ -86,11 +86,26 @@ class ApiClient(private val session: SessionStore) {
         }
 
     suspend fun fetchSubscription(url: String, model: String = Build.MODEL): String =
+        fetchSubscription(url, "SFA/1.10.0", model, log = true)
+
+    /**
+     * The cabinet renders xHTTP nodes only for link-based clients. Sing-box JSON
+     * (SFA user agent) has no xHTTP transport, so those hosts are missing there.
+     */
+    suspend fun fetchLinkSubscription(url: String, model: String = Build.MODEL): String =
+        fetchSubscription(url, "Happ/1.0", model, log = false)
+
+    private suspend fun fetchSubscription(
+        url: String,
+        userAgent: String,
+        model: String,
+        log: Boolean,
+    ): String =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(url)
                 .get()
-                .header("User-Agent", "SFA/1.10.0")
+                .header("User-Agent", userAgent)
                 .header("x-hwid", session.hwid)
                 .header("x-device-os", "android")
                 .header("x-ver-os", Build.VERSION.RELEASE)
@@ -107,7 +122,7 @@ class ApiClient(private val session: SessionStore) {
                 if (payload.isBlank()) {
                     throw ApiException("Пустой ответ подписки")
                 }
-                LogStore.add("Подписка получена (${payload.length} байт)")
+                if (log) LogStore.add("Подписка получена (${payload.length} байт)")
                 payload
             }
         }

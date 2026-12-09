@@ -601,6 +601,7 @@ object ImportParser {
             path = params["path"],
             host = params["host"] ?: host,
             serviceName = params["servicename"] ?: params["serviceName"],
+            mode = params["mode"],
         )
     }
 
@@ -641,6 +642,7 @@ object ImportParser {
         path: String? = null,
         host: String? = null,
         serviceName: String? = null,
+        mode: String? = null,
     ) {
         val transport = JSONObject()
         when (network?.lowercase()) {
@@ -655,7 +657,13 @@ object ImportParser {
                 transport.put("type", "grpc")
                 transport.put("service_name", serviceName?.takeIf { it.isNotBlank() } ?: "")
             }
-            "h2", "http", "h2mux", "xhttp" -> {
+            "xhttp", "splithttp" -> {
+                transport.put("type", "xhttp")
+                transport.put("path", path?.takeIf { it.isNotBlank() } ?: "/")
+                if (!host.isNullOrBlank()) transport.put("host", host)
+                transport.put("mode", mode?.takeIf { it.isNotBlank() } ?: "auto")
+            }
+            "h2", "http", "h2mux" -> {
                 transport.put("type", "http")
                 if (!path.isNullOrBlank()) transport.put("path", path)
                 if (!host.isNullOrBlank()) {
