@@ -226,6 +226,7 @@ data class AppSettings(
     val byeDpiIps: String = "",
     val byeDpiExclude: String = "",
     val byeDpiCustomArgs: String = "",
+    val byeDpiBlockQuic: Boolean = true,
     val warpChain: Boolean = false,
     val language: AppLanguage = AppLanguage.Ru,
     val core: CoreKind = CoreKind.Auto,
@@ -325,7 +326,7 @@ data class UiState(
     val warp: WarpUi = WarpUi(),
     val byeDpi: ByeDpiUi = ByeDpiUi(),
     val tunnelKind: TunnelKind = TunnelKind.Server,
-    val version: String = "0.7.0",
+    val version: String = "0.7.1",
 )
 
 const val SUBSCRIPTION_BEDOLAGA = "bedolaga"

@@ -33,7 +33,7 @@ object ByeDpiPresets {
         ByeDpiPreset(
             "oob",
             "OOB",
-            "Внеполосный байт в SNI. Часто обходит DPI у мобильных операторов.",
+            "Внеполосный байт в SNI. Может рвать TLS к видеосерверам — для YouTube лучше «Авто».",
             "-o1+s -e97 -An",
         ),
         ByeDpiPreset(

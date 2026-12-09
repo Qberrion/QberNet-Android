@@ -151,6 +151,7 @@ class SessionStore(private val context: Context) {
         byeDpiIps = prefs.getString(KEY_BYEDPI_IPS, "") ?: "",
         byeDpiExclude = prefs.getString(KEY_BYEDPI_EXCLUDE, "") ?: "",
         byeDpiCustomArgs = prefs.getString(KEY_BYEDPI_CUSTOM, "") ?: "",
+        byeDpiBlockQuic = prefs.getBoolean(KEY_BYEDPI_BLOCK_QUIC, true),
         warpChain = prefs.getBoolean(KEY_WARP_CHAIN, false),
         language = enumValue(prefs.getString(KEY_LANGUAGE, null), AppLanguage.Ru),
         core = enumValue(prefs.getString(KEY_CORE, null), CoreKind.Auto),
@@ -206,6 +207,7 @@ class SessionStore(private val context: Context) {
             .putString(KEY_BYEDPI_IPS, settings.byeDpiIps)
             .putString(KEY_BYEDPI_EXCLUDE, settings.byeDpiExclude)
             .putString(KEY_BYEDPI_CUSTOM, settings.byeDpiCustomArgs)
+            .putBoolean(KEY_BYEDPI_BLOCK_QUIC, settings.byeDpiBlockQuic)
             .putBoolean(KEY_WARP_CHAIN, settings.warpChain)
             .putString(KEY_LANGUAGE, settings.language.name)
             .putString(KEY_CORE, settings.core.name)
@@ -333,6 +335,7 @@ class SessionStore(private val context: Context) {
         const val KEY_BYEDPI_IPS = "byedpi_ips"
         const val KEY_BYEDPI_EXCLUDE = "byedpi_exclude"
         const val KEY_BYEDPI_CUSTOM = "byedpi_custom"
+        const val KEY_BYEDPI_BLOCK_QUIC = "byedpi_block_quic"
         const val KEY_WARP_CHAIN = "warp_chain"
         const val KEY_LANGUAGE = "language"
         const val KEY_CORE = "core"

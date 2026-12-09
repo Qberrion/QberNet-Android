@@ -261,6 +261,7 @@ private fun MainScaffold(viewModel: AppViewModel, state: ru.qbernet.mobile.data.
                         }
                     },
                     onPresetChange = viewModel::setByeDpiPreset,
+                    onBlockQuicChange = viewModel::setByeDpiBlockQuic,
                     onSaveLists = viewModel::saveByeDpiLists,
                     onTest = viewModel::testByeDpi,
                 )

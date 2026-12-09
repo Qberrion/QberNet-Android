@@ -29,6 +29,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +72,7 @@ fun ByeDpiScreen(
     state: UiState,
     onToggle: () -> Unit,
     onPresetChange: (String) -> Unit,
+    onBlockQuicChange: (Boolean) -> Unit,
     onSaveLists: (String, String, String, String) -> Unit,
     onTest: () -> Unit,
 ) {
@@ -262,6 +265,35 @@ fun ByeDpiScreen(
                     "Свои списки",
                     "Ограничить обход отдельными сайтами или исключить их.",
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Блокировать QUIC (UDP 443)",
+                            color = QberText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "YouTube и браузеры перейдут на TCP через обход DPI. Помогает, если видео не грузится.",
+                            color = QberDim,
+                            fontSize = 8.5.sp,
+                            lineHeight = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = state.settings.byeDpiBlockQuic,
+                        onCheckedChange = onBlockQuicChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = QberPrimary,
+                            uncheckedThumbColor = QberDim,
+                            uncheckedTrackColor = QberSurfaceHigh,
+                        ),
+                    )
+                }
                 OutlinedTextField(
                     value = domains,
                     onValueChange = { domains = it },

@@ -338,6 +338,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         restartByeDpiIfActive()
     }
 
+    fun setByeDpiBlockQuic(enabled: Boolean) {
+        if (settings.byeDpiBlockQuic == enabled) return
+        settings = settings.copy(byeDpiBlockQuic = enabled)
+        session.saveSettings(settings)
+        _state.update { it.copy(settings = settings) }
+        restartByeDpiIfActive()
+    }
+
     fun saveByeDpiLists(
         domains: String,
         ips: String,

@@ -52,6 +52,7 @@ object XrayConfigBuilder {
             directIps = exclude.filter(::looksLikeIp),
             forceIpv4 = true,
             routeOnly = true,
+            blockQuic = settings.byeDpiBlockQuic,
         )
     }
 
@@ -105,6 +106,7 @@ object XrayConfigBuilder {
         directIps: List<String> = emptyList(),
         forceIpv4: Boolean = false,
         routeOnly: Boolean = false,
+        blockQuic: Boolean = false,
     ): String {
         proxy.put("tag", "proxy")
         val isLocalSocks = proxy.optString("protocol") == "socks"
@@ -296,6 +298,15 @@ object XrayConfigBuilder {
                 )
                 .put("outboundTag", "direct"),
         )
+        if (blockQuic) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("network", "udp")
+                    .put("port", "443")
+                    .put("outboundTag", "block"),
+            )
+        }
         if (udpDirect) {
             rules.put(
                 JSONObject()

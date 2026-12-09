@@ -381,6 +381,7 @@
   "Авто (рекомендуется)": "Auto (recommended)",
   "Disorder + разрыв SNI + TLS-запись. Универсальная стратегия.": "Disorder + SNI split + TLS record. Universal strategy.",
   "Внеполосный байт в SNI. Часто обходит DPI у мобильных операторов.": "Out-of-band byte in SNI. Often bypasses mobile carrier DPI.",
+  "Внеполосный байт в SNI. Может рвать TLS к видеосерверам — для YouTube лучше «Авто».": "Out-of-band byte in SNI. May reset TLS to video servers; prefer Auto for YouTube.",
   "Fake TLS": "Fake TLS",
   "Поддельный ClientHello с TTL 8 и чужим SNI.": "Fake ClientHello with TTL 8 and a foreign SNI.",
   "Меняет порядок пакетов ClientHello. Быстрый и мягкий вариант.": "Reorders ClientHello packets. Fast and gentle.",
@@ -415,5 +416,7 @@
   "Трафик идёт напрямую, DPI обходится": "Traffic goes direct, DPI is bypassed",
   "Переключиться на VPN-сервер": "Switch to a VPN server",
   "Обход DPI (ByeDPI)": "DPI bypass (ByeDPI)",
-  "локальный прокси · без VPN-сервера": "local proxy · no VPN server"
+  "локальный прокси · без VPN-сервера": "local proxy · no VPN server",
+  "Блокировать QUIC (UDP 443)": "Block QUIC (UDP 443)",
+  "YouTube и браузеры перейдут на TCP через обход DPI. Помогает, если видео не грузится.": "YouTube and browsers will fall back to TCP through the bypass. Helps when video does not load."
 }
